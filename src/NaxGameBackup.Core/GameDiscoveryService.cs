@@ -115,7 +115,7 @@ public sealed class GameDiscoveryService
         ]),
         new("crimson desert", "Crimson Desert",
         [
-            (TargetCategory.Saves, "Pearl Abyss Saves & Config", @"%LOCALAPPDATA%\Pearl Abyss\CD", null),
+            (TargetCategory.Saves, "Pearl Abyss Saves & Config", @"%LOCALAPPDATA%\Pearl Abyss\CD\save", null),
             (TargetCategory.Saves, "Documents Saves", @"%DOCUMENTS%\Crimson Desert", null)
         ]),
         new("dawnwalker", "The Blood of Dawnwalker",
@@ -752,6 +752,60 @@ public sealed class GameDiscoveryService
                     IsAutoDetected = true
                 });
             }
+        }
+
+        // Detect ASI / ReShade / RenoDX / Nax-* mods inside bin64 or bin\x64 folders
+        foreach (var binSub in new[] { "bin64", @"bin\x64" })
+        {
+            var binDir = Path.Combine(game.InstallPath, binSub);
+            if (!Directory.Exists(binDir))
+                continue;
+
+            var reshadeDir = Path.Combine(binDir, "reshade-shaders");
+            if (Directory.Exists(reshadeDir))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Mods,
+                    Label = $"ReShade Shaders ({binSub})",
+                    Path = PathSafety.NormalizePath(reshadeDir),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+
+            try
+            {
+                var hasAsiOrAddon = Directory.EnumerateFiles(binDir, "*.asi").Any() ||
+                                    Directory.EnumerateFiles(binDir, "*.addon64").Any() ||
+                                    File.Exists(Path.Combine(binDir, "ReShade.ini"));
+
+                if (hasAsiOrAddon)
+                {
+                    AddTargetIfUnique(game, new BackupTarget
+                    {
+                        Category = TargetCategory.Mods,
+                        Label = $"ASI / ReShade Mods & INIs ({binSub})",
+                        Path = PathSafety.NormalizePath(binDir),
+                        FilePattern = "*.asi;*.addon64;*.ini;winmm.dll;dxgi.dll;dinput8.dll;version.dll",
+                        Enabled = true,
+                        IsAutoDetected = true
+                    });
+                }
+
+                foreach (var modAssetDir in Directory.GetDirectories(binDir, "Nax*"))
+                {
+                    AddTargetIfUnique(game, new BackupTarget
+                    {
+                        Category = TargetCategory.Mods,
+                        Label = Path.GetFileName(modAssetDir),
+                        Path = PathSafety.NormalizePath(modAssetDir),
+                        Enabled = true,
+                        IsAutoDetected = true
+                    });
+                }
+            }
+            catch { }
         }
 
         // Detect Unreal Engine project-named ~mods folders AND matching %LOCALAPPDATA%\<ProjectName>\Saved folders

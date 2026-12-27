@@ -50,14 +50,8 @@ public sealed partial class MainWindow : Window
         ApplySettingsToUi();
         LoadHistory();
 
-        if (_settings.Games.Count == 0)
-        {
-            _ = ScanAndMergeGamesAsync(showStatus: true);
-        }
-        else
-        {
-            RebuildGameRows();
-        }
+        RebuildGameRows();
+        _ = ScanAndMergeGamesAsync(showStatus: true);
 
         _isInitializing = false;
 

@@ -9,6 +9,15 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Any(a => string.Equals(a, "--scan-only", StringComparison.OrdinalIgnoreCase)))
+        {
+            var store = new SettingsStore();
+            var settings = store.LoadSettings();
+            settings.Games = new GameDiscoveryService().DiscoverGames(settings.Games);
+            store.SaveSettings(settings);
+            return 0;
+        }
+
         if (args.Any(a => string.Equals(a, "--backup-all", StringComparison.OrdinalIgnoreCase)))
         {
             return RunHeadlessBackupAsync().GetAwaiter().GetResult();
