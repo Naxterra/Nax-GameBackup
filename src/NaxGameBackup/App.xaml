@@ -9,15 +9,55 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!-- Fluent Colorful Dark Palette -->
+            <SolidColorBrush x:Key="AppCanvasBrush" Color="#0E1018" />
+            <LinearGradientBrush x:Key="HeaderGradientBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#1B1636" Offset="0.0" />
+                <GradientStop Color="#14192E" Offset="0.55" />
+                <GradientStop Color="#101A28" Offset="1.0" />
+            </LinearGradientBrush>
+            <SolidColorBrush x:Key="SurfaceCardBrush" Color="#161926" />
+            <SolidColorBrush x:Key="SurfaceCardBorderBrush" Color="#282E46" />
+            <SolidColorBrush x:Key="StatusBarBrush" Color="#121521" />
+
+            <LinearGradientBrush x:Key="AccentPrimaryGradientBrush" StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#8B5CF6" Offset="0.0" />
+                <GradientStop Color="#6366F1" Offset="1.0" />
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="AccentHoverGradientBrush" StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#9D74F8" Offset="0.0" />
+                <GradientStop Color="#7578F5" Offset="1.0" />
+            </LinearGradientBrush>
+
+            <SolidColorBrush x:Key="SavesAccentBrush" Color="#38BDF8" />
+            <SolidColorBrush x:Key="SettingsAccentBrush" Color="#FBBF24" />
+            <SolidColorBrush x:Key="ModsAccentBrush" Color="#A78BFA" />
+            <SolidColorBrush x:Key="ConnectedBgBrush" Color="#112E26" />
+            <SolidColorBrush x:Key="ConnectedBorderBrush" Color="#10B981" />
+            <SolidColorBrush x:Key="ConnectedFgBrush" Color="#6EE7B7" />
+            <SolidColorBrush x:Key="DisconnectedBgBrush" Color="#331A22" />
+            <SolidColorBrush x:Key="DisconnectedBorderBrush" Color="#F43F5E" />
+            <SolidColorBrush x:Key="DisconnectedFgBrush" Color="#FDA4AF" />
+
             <Style x:Key="MutedTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Foreground" Value="#9CA3BC" />
             </Style>
+
             <Style x:Key="CardBorderStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="Background" Value="{StaticResource SurfaceCardBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource SurfaceCardBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="CornerRadius" Value="10" />
                 <Setter Property="Padding" Value="16" />
+            </Style>
+
+            <Style x:Key="VibrantPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="Background" Value="{StaticResource AccentPrimaryGradientBrush}" />
+                <Setter Property="Foreground" Value="White" />
+                <Setter Property="BorderBrush" Value="#A78BFA" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

@@ -7,15 +7,25 @@
     xmlns:core="using:NaxGameBackup.Core"
     Title="Nax-GameBackup">
 
-    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid Background="{StaticResource AppCanvasBrush}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- Seamless Fluent Dark Title Bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Background="{StaticResource HeaderGradientBrush}" Padding="14,0,140,0">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Image Source="ms-appx:///Assets/AppIcon-256.png" Width="18" Height="18" />
+                <TextBlock Text="Nax-GameBackup" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
         <!-- Header & External Drive Bar -->
-        <Border Grid.Row="0" Padding="20,16,20,12" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="1" Padding="20,12,20,14" Background="{StaticResource HeaderGradientBrush}"
+                BorderBrush="{StaticResource SurfaceCardBorderBrush}" BorderThickness="0,0,0,1">
             <Grid RowSpacing="12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -27,14 +37,21 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Vertical" Spacing="2">
-                        <TextBlock Text="Nax-GameBackup" Style="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock x:Name="SubtitleText" Text="Versioned snapshots for saves &amp; settings, incremental mirror for mods" Style="{StaticResource MutedTextStyle}" />
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <Image Source="ms-appx:///Assets/AppIcon-256.png" Width="38" Height="38" />
+                        <StackPanel Orientation="Vertical" Spacing="2">
+                            <TextBlock Text="Nax-GameBackup" Style="{StaticResource TitleTextBlockStyle}" Foreground="#F8FAFC" />
+                            <TextBlock x:Name="SubtitleText" Text="Versioned snapshots for saves &amp; settings, incremental mirror for mods" Style="{StaticResource MutedTextStyle}" />
+                        </StackPanel>
                     </StackPanel>
-                    <Border Grid.Column="1" VerticalAlignment="Center" Padding="10,6" CornerRadius="6"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                        <TextBlock x:Name="DriveStatusText" Text="No backup folder selected" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <Border x:Name="DriveStatusBadge" Grid.Column="1" VerticalAlignment="Center" Padding="12,6" CornerRadius="16"
+                            Background="{StaticResource DisconnectedBgBrush}"
+                            BorderBrush="{StaticResource DisconnectedBorderBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Ellipse x:Name="DriveStatusDot" Width="8" Height="8" Fill="#F43F5E" />
+                            <TextBlock x:Name="DriveStatusText" Text="No backup folder selected" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{StaticResource DisconnectedFgBrush}" FontWeight="SemiBold" />
+                        </StackPanel>
                     </Border>
                 </Grid>
 
@@ -62,7 +79,7 @@
         </Border>
 
         <!-- Main Tabbed Content -->
-        <Pivot x:Name="MainPivot" Grid.Row="1" Margin="12,4,12,0" SelectionChanged="MainPivot_SelectionChanged">
+        <Pivot x:Name="MainPivot" Grid.Row="2" Margin="12,4,12,0" SelectionChanged="MainPivot_SelectionChanged">
             <!-- Tab 1: Games & Backup -->
             <PivotItem x:Name="GamesTab" Header="Games &amp; Backup">
                 <Grid Margin="8,12,8,8" RowSpacing="10">
@@ -86,21 +103,33 @@
                         <Button x:Name="ScanGamesButton" Grid.Column="1" Content="Scan Games" Click="ScanGamesButton_Click" />
                         <Button x:Name="AddGameButton" Grid.Column="2" Content="Add Custom Game" Click="AddGameButton_Click" />
                         <Button x:Name="BackupSelectedButton" Grid.Column="3" Content="Backup Checked"
-                                Style="{StaticResource AccentButtonStyle}" Click="BackupCheckedButton_Click" />
+                                Style="{StaticResource VibrantPrimaryButtonStyle}" Click="BackupCheckedButton_Click" />
                         <Button x:Name="ForceSnapshotButton" Grid.Column="4" Content="Force Snapshot"
                                 ToolTipService.ToolTip="Create a new saves/settings snapshot even if files have not changed"
                                 Click="ForceSnapshotButton_Click" />
                     </Grid>
 
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                        <TextBlock x:Name="IncludeInBackupLabel" Text="Include in backup:" VerticalAlignment="Center" Style="{StaticResource MutedTextStyle}" />
-                        <CheckBox x:Name="IncludeSavesCheckBox" Content="Saves" IsChecked="True" MinWidth="0"
-                                  Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
-                        <CheckBox x:Name="IncludeSettingsCheckBox" Content="Game &amp; User Settings" IsChecked="True" MinWidth="0"
-                                  Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
-                        <CheckBox x:Name="IncludeModsCheckBox" Content="Mods" IsChecked="True" MinWidth="0"
-                                  Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
-                    </StackPanel>
+                    <Border Grid.Row="1" Padding="12,6" CornerRadius="8" Background="#141826"
+                            BorderBrush="{StaticResource SurfaceCardBorderBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+                            <TextBlock x:Name="IncludeInBackupLabel" Text="Include in backup:" VerticalAlignment="Center" Style="{StaticResource MutedTextStyle}" />
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Fill="{StaticResource SavesAccentBrush}" />
+                                <CheckBox x:Name="IncludeSavesCheckBox" Content="Saves" IsChecked="True" MinWidth="0"
+                                          Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Fill="{StaticResource SettingsAccentBrush}" />
+                                <CheckBox x:Name="IncludeSettingsCheckBox" Content="Game &amp; User Settings" IsChecked="True" MinWidth="0"
+                                          Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Fill="{StaticResource ModsAccentBrush}" />
+                                <CheckBox x:Name="IncludeModsCheckBox" Content="Mods" IsChecked="True" MinWidth="0"
+                                          Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
 
                     <ListView x:Name="GamesListView" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False">
                         <ListView.ItemContainerStyle>
@@ -125,12 +154,13 @@
 
                                         <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="{x:Bind Name, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                <Border Padding="6,2" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                                    <TextBlock Text="{x:Bind LauncherText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                <TextBlock Text="{x:Bind Name, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="#F1F5F9" />
+                                                <Border Padding="8,2" CornerRadius="10" Background="{x:Bind LauncherBadgeBackground, Mode=OneWay}">
+                                                    <TextBlock Text="{x:Bind LauncherText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{x:Bind LauncherBadgeForeground, Mode=OneWay}" FontWeight="SemiBold" />
                                                 </Border>
                                             </StackPanel>
-                                            <TextBlock Text="{x:Bind TargetsSummary, Mode=OneWay}" Style="{StaticResource MutedTextStyle}"
+                                            <TextBlock Text="{x:Bind TargetsSummary, Mode=OneWay}" Foreground="#C4B5FD" FontSize="12"
                                                        ToolTipService.ToolTip="{x:Bind TargetsTooltip, Mode=OneWay}" />
                                             <TextBlock Text="{x:Bind PrimaryPathPreview, Mode=OneWay}" Style="{StaticResource MutedTextStyle}"
                                                        TextTrimming="CharacterEllipsis" MaxLines="1" />
@@ -138,9 +168,9 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <Button Content="Backup" Tag="{x:Bind}" Click="BackupSingleGameButton_Click" />
-                                            <Button Content="Edit" Tag="{x:Bind}" Click="EditGameButton_Click" />
-                                            <Button Content="Remove" Tag="{x:Bind}" Click="RemoveGameButton_Click" />
+                                            <Button Content="{x:Bind BackupButtonLabel, Mode=OneWay}" Tag="{x:Bind}" Click="BackupSingleGameButton_Click" />
+                                            <Button Content="{x:Bind EditButtonLabel, Mode=OneWay}" Tag="{x:Bind}" Click="EditGameButton_Click" />
+                                            <Button Content="{x:Bind RemoveButtonLabel, Mode=OneWay}" Tag="{x:Bind}" Click="RemoveGameButton_Click" />
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -206,7 +236,7 @@
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">
                                     <Button x:Name="RestoreNowButton" Content="Restore Selected"
-                                            Style="{StaticResource AccentButtonStyle}"
+                                            Style="{StaticResource VibrantPrimaryButtonStyle}"
                                             IsEnabled="False" Click="RestoreNowButton_Click" />
                                     <Button x:Name="OpenBackupFolderButton" Content="Open Backup Folder"
                                             IsEnabled="False" Click="OpenBackupFolderButton_Click" />
@@ -288,7 +318,7 @@
                                     </ComboBox>
                                     <TextBox x:Name="ScheduleTimeTextBox" Width="100" PlaceholderText="21:00" Text="21:00" />
                                     <Button x:Name="ApplyScheduleButton" Content="Enable / Update Schedule"
-                                            Style="{StaticResource AccentButtonStyle}" Click="ApplyScheduleButton_Click" />
+                                            Style="{StaticResource VibrantPrimaryButtonStyle}" Click="ApplyScheduleButton_Click" />
                                     <Button x:Name="RemoveScheduleButton" Content="Disable Schedule" Click="RemoveScheduleButton_Click" />
                                 </StackPanel>
                                 <TextBlock x:Name="ScheduleStatusText" Style="{StaticResource MutedTextStyle}" Text="Status: Checking..." />
@@ -317,17 +347,18 @@
         </Pivot>
 
         <!-- Bottom Progress & Status Bar -->
-        <Border Grid.Row="2" Padding="20,10" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"
-                Background="{ThemeResource LayerFillColorDefaultBrush}">
+        <Border Grid.Row="3" Padding="20,10" BorderBrush="{StaticResource SurfaceCardBorderBrush}" BorderThickness="0,1,0,0"
+                Background="{StaticResource StatusBarBrush}">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Spacing="4">
-                    <TextBlock x:Name="StatusTextBlock" Text="Ready." Style="{StaticResource CaptionTextBlockStyle}" />
-                    <ProgressBar x:Name="OperationProgressBar" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" />
+                <StackPanel Grid.Column="0" Spacing="5">
+                    <TextBlock x:Name="StatusTextBlock" Text="Ready." Style="{StaticResource CaptionTextBlockStyle}" Foreground="#CBD5E1" />
+                    <ProgressBar x:Name="OperationProgressBar" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed"
+                                 Foreground="#8B5CF6" Background="#252A3D" />
                 </StackPanel>
 
                 <Button x:Name="CancelOperationButton" Grid.Column="1" Content="Cancel" Visibility="Collapsed"

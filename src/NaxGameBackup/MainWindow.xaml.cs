@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -8,6 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using NaxGameBackup.Core;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace NaxGameBackup;
@@ -38,7 +41,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
 
-        SystemBackdrop = new MicaBackdrop();
+        SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
         ConfigureWindowChrome();
 
         _settings = _settingsStore.LoadSettings();
@@ -85,23 +88,40 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     private void ConfigureWindowChrome()
     {
         var hwnd = WindowNative.GetWindowHandle(this);
+        int darkMode = 1;
+        _ = DwmSetWindowAttribute(hwnd, 20, ref darkMode, sizeof(int));
+
         var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
         var appWindow = AppWindow.GetFromWindowId(windowId);
-        appWindow.Resize(new SizeInt32(1140, 780));
+        appWindow.Resize(new SizeInt32(1180, 800));
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(iconPath))
             appWindow.SetIcon(iconPath);
 
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             var titleBar = appWindow.TitleBar;
+            titleBar.ExtendsContentIntoTitleBar = true;
             titleBar.BackgroundColor = Colors.Transparent;
+            titleBar.InactiveBackgroundColor = Colors.Transparent;
             titleBar.ButtonBackgroundColor = Colors.Transparent;
-            titleBar.ButtonForegroundColor = Colors.White;
+            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            titleBar.ButtonForegroundColor = Color.FromArgb(255, 226, 232, 240);
+            titleBar.ButtonInactiveForegroundColor = Color.FromArgb(255, 148, 163, 184);
+            titleBar.ButtonHoverBackgroundColor = Color.FromArgb(255, 42, 36, 76);
+            titleBar.ButtonHoverForegroundColor = Colors.White;
+            titleBar.ButtonPressedBackgroundColor = Color.FromArgb(255, 62, 52, 110);
+            titleBar.ButtonPressedForegroundColor = Colors.White;
         }
     }
 
@@ -224,6 +244,12 @@ public sealed partial class MainWindow : Window
         RemoveScheduleButton.Content = Strings.T("Disable Schedule", "Zeitplan deaktivieren");
         RecentHistoryHeader.Text = Strings.T("Recent Backup History", "Letzte Backups");
         CancelOperationButton.Content = Strings.T("Cancel", "Abbrechen");
+        SnapshotComboBox.PlaceholderText = Strings.T("No snapshots found", "Keine Snapshots gefunden");
+        if (RestoreGamesListView.SelectedItem is null)
+            SelectedRestoreGameTitle.Text = Strings.T("Select a backed-up game on the left", "Links ein gesichertes Spiel auswählen");
+
+        foreach (var row in _allGames)
+            row.RefreshDisplay();
 
         UpdateDriveStatusBadge();
         UpdateScheduleStatusText();
@@ -234,20 +260,42 @@ public sealed partial class MainWindow : Window
         var resolved = DriveService.ResolveBackupRoot(_settings);
         if (string.IsNullOrWhiteSpace(_settings.BackupRootPath))
         {
-            DriveStatusText.Text = "No backup folder selected";
+            SetDriveBadgeStyle(connected: false);
+            DriveStatusText.Text = Strings.T("No backup folder selected", "Kein Backup-Ordner gewählt");
             return;
         }
 
         if (resolved is null)
         {
-            DriveStatusText.Text = $"Drive disconnected ({_settings.TargetDriveLabel ?? _settings.BackupRootPath})";
+            SetDriveBadgeStyle(connected: false);
+            DriveStatusText.Text = Strings.T(
+                $"Drive disconnected ({_settings.TargetDriveLabel ?? _settings.BackupRootPath})",
+                $"Laufwerk getrennt ({_settings.TargetDriveLabel ?? _settings.BackupRootPath})");
             return;
         }
 
+        SetDriveBadgeStyle(connected: true);
         if (DriveService.TryGetFreeSpace(resolved, out var freeBytes))
-            DriveStatusText.Text = $"Connected: {resolved} ({ExternalDriveInfo.FormatBytes(freeBytes)} free)";
+        {
+            DriveStatusText.Text = Strings.T(
+                $"Connected: {resolved} ({ExternalDriveInfo.FormatBytes(freeBytes)} free)",
+                $"Verbunden: {resolved} ({ExternalDriveInfo.FormatBytes(freeBytes)} frei)");
+        }
         else
-            DriveStatusText.Text = $"Connected: {resolved}";
+        {
+            DriveStatusText.Text = Strings.T($"Connected: {resolved}", $"Verbunden: {resolved}");
+        }
+    }
+
+    private void SetDriveBadgeStyle(bool connected)
+    {
+        var res = Application.Current.Resources;
+        DriveStatusBadge.Background = (Brush)res[connected ? "ConnectedBgBrush" : "DisconnectedBgBrush"];
+        DriveStatusBadge.BorderBrush = (Brush)res[connected ? "ConnectedBorderBrush" : "DisconnectedBorderBrush"];
+        DriveStatusText.Foreground = (Brush)res[connected ? "ConnectedFgBrush" : "DisconnectedFgBrush"];
+        DriveStatusDot.Fill = new SolidColorBrush(connected
+            ? Color.FromArgb(255, 16, 185, 129)
+            : Color.FromArgb(255, 244, 63, 94));
     }
 
     private void SetBackupRoot(string folderPath, ExternalDriveInfo? matchedDrive = null)
@@ -394,22 +442,22 @@ public sealed partial class MainWindow : Window
         var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
         if (string.IsNullOrWhiteSpace(resolvedRoot))
         {
-            RestoreDriveInfoText.Text = "External backup drive is not connected.";
-            SelectedRestoreGameTitle.Text = "Connect your external drive to view backups";
+            RestoreDriveInfoText.Text = Strings.T("External backup drive is not connected.", "Externes Backup-Laufwerk ist nicht verbunden.");
+            SelectedRestoreGameTitle.Text = Strings.T("Connect your external drive to view backups", "Externes Laufwerk anschließen, um Backups anzuzeigen");
             SnapshotComboBox.ItemsSource = null;
             RestoreNowButton.IsEnabled = false;
             OpenBackupFolderButton.IsEnabled = false;
             return;
         }
 
-        RestoreDriveInfoText.Text = $"Scanning {resolvedRoot}...";
+        RestoreDriveInfoText.Text = Strings.T($"Scanning {resolvedRoot}...", $"Durchsuche {resolvedRoot}...");
         var backups = await Task.Run(() => _restoreEngine.DiscoverBackups(resolvedRoot));
         foreach (var item in backups)
             _backedUpGames.Add(item);
 
         RestoreDriveInfoText.Text = backups.Count == 0
-            ? $"No backups found yet under {resolvedRoot}."
-            : $"Found {backups.Count} backed-up games under {resolvedRoot}.";
+            ? Strings.T($"No backups found yet under {resolvedRoot}.", $"Noch keine Backups unter {resolvedRoot} gefunden.")
+            : Strings.T($"Found {backups.Count} backed-up games under {resolvedRoot}.", $"{backups.Count} gesicherte Spiele unter {resolvedRoot} gefunden.");
     }
 
     private void UpdateScheduleStatusText()
