@@ -29,19 +29,30 @@ public sealed class GameRowItem : INotifyPropertyChanged
     public string Name => Profile.Name;
     public string LauncherText => Profile.Launcher.ToString();
 
+    private GameTargetsStats? _stats;
+
     public string TargetsSummary
     {
         get
         {
+            if (_stats is not null)
+                return _stats.FormatSummary();
+
             var saves = Profile.Targets.Count(t => t.Enabled && t.Category == TargetCategory.Saves);
             var settings = Profile.Targets.Count(t => t.Enabled && t.Category == TargetCategory.Settings);
             var mods = Profile.Targets.Count(t => t.Enabled && t.Category == TargetCategory.Mods);
             var parts = new List<string>();
-            if (saves > 0) parts.Add($"{saves} Saves");
-            if (settings > 0) parts.Add($"{settings} Settings");
-            if (mods > 0) parts.Add($"{mods} Mods");
+            if (saves > 0) parts.Add($"Saves ({saves} {(saves == 1 ? "folder" : "folders")})");
+            if (settings > 0) parts.Add($"Settings ({settings} {(settings == 1 ? "folder" : "folders")})");
+            if (mods > 0) parts.Add($"Mods ({mods} {(mods == 1 ? "folder" : "folders")})");
             return parts.Count > 0 ? string.Join(" • ", parts) : "No enabled targets";
         }
+    }
+
+    public void SetStats(GameTargetsStats stats)
+    {
+        _stats = stats;
+        OnPropertyChanged(nameof(TargetsSummary));
     }
 
     public string PrimaryPathPreview => Profile.Targets.FirstOrDefault(t => t.Enabled)?.Path ?? Profile.InstallPath ?? string.Empty;

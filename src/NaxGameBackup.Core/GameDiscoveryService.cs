@@ -151,11 +151,28 @@ public sealed class GameDiscoveryService
             if (string.IsNullOrWhiteSpace(key))
                 return;
 
-            if (!discovered.TryGetValue(key, out var existing))
+            // Deduplicate by InstallPath first (catches GOG/Steam DLC entries sharing the base game's folder)
+            GameProfile? existing = null;
+            if (!string.IsNullOrWhiteSpace(profile.InstallPath))
+            {
+                var normalizedInstall = PathSafety.NormalizePath(profile.InstallPath);
+                existing = discovered.Values.FirstOrDefault(g =>
+                    !string.IsNullOrWhiteSpace(g.InstallPath) &&
+                    string.Equals(PathSafety.NormalizePath(g.InstallPath), normalizedInstall, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (existing is null)
+                discovered.TryGetValue(key, out existing);
+
+            if (existing is null)
             {
                 discovered[key] = profile;
                 return;
             }
+
+            // Prefer the shorter base game title over DLC/edition suffixes when sharing an InstallPath
+            if (profile.Name.Length < existing.Name.Length)
+                existing.Name = profile.Name;
 
             if (string.IsNullOrWhiteSpace(existing.InstallPath) && !string.IsNullOrWhiteSpace(profile.InstallPath))
                 existing.InstallPath = profile.InstallPath;
@@ -188,7 +205,8 @@ public sealed class GameDiscoveryService
         foreach (var rule in KnownGameRules)
         {
             var key = NormalizeMatchKey(rule.DisplayName);
-            if (discovered.ContainsKey(key))
+            if (discovered.ContainsKey(key) ||
+                discovered.Values.Any(g => g.Name.Contains(rule.MatchToken, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             var matchedTargets = new List<BackupTarget>();
@@ -197,11 +215,15 @@ public sealed class GameDiscoveryService
                 var expanded = PathSafety.ExpandPortableTokenPath(template);
                 if (Directory.Exists(expanded))
                 {
+                    var normalizedExpanded = PathSafety.NormalizePath(expanded);
+                    if (discovered.Values.Any(g => g.Targets.Any(t => PathSafety.IsOverlapping(t.Path, normalizedExpanded))))
+                        continue;
+
                     matchedTargets.Add(new BackupTarget
                     {
                         Category = category,
                         Label = label,
-                        Path = PathSafety.NormalizePath(expanded),
+                        Path = normalizedExpanded,
                         FilePattern = pattern,
                         Enabled = true,
                         IsAutoDetected = true
@@ -390,6 +412,11 @@ public sealed class GameDiscoveryService
             foreach (var subName in key.GetSubKeyNames())
             {
                 using var sub = key.OpenSubKey(subName);
+                // Skip GOG DLC/expansion entries which reference a parent base game via dependsOn
+                var dependsOn = sub?.GetValue("dependsOn") as string;
+                if (!string.IsNullOrWhiteSpace(dependsOn))
+                    continue;
+
                 var name = sub?.GetValue("gameName") as string ?? sub?.GetValue("GAMENAME") as string;
                 var path = sub?.GetValue("path") as string ?? sub?.GetValue("PATH") as string;
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
@@ -700,11 +727,16 @@ public sealed class GameDiscoveryService
 
                 if (string.Equals(normalizedFolder, normalizedGameName, StringComparison.OrdinalIgnoreCase))
                 {
+                    var normalizedDir = PathSafety.NormalizePath(dir);
+                    // Skip if a more specific target inside this folder (or overlapping it) was already added
+                    if (game.Targets.Any(t => PathSafety.IsOverlapping(t.Path, normalizedDir)))
+                        continue;
+
                     AddTargetIfUnique(game, new BackupTarget
                     {
                         Category = TargetCategory.Saves,
                         Label = $"{prefix} Data",
-                        Path = PathSafety.NormalizePath(dir),
+                        Path = normalizedDir,
                         Enabled = true,
                         IsAutoDetected = true
                     });
@@ -798,14 +830,39 @@ public sealed class GameDiscoveryService
             foreach (var target in disc.Targets)
                 AddTargetIfUnique(match, target);
 
+            // Drop redundant auto-detected parent folders that overlap more specific auto-detected child targets
+            match.Targets.RemoveAll(parent =>
+                parent.IsAutoDetected &&
+                match.Targets.Any(child =>
+                    !ReferenceEquals(parent, child) &&
+                    child.IsAutoDetected &&
+                    !string.Equals(PathSafety.NormalizePath(parent.Path), PathSafety.NormalizePath(child.Path), StringComparison.OrdinalIgnoreCase) &&
+                    PathSafety.IsSubPathOf(child.Path, parent.Path)));
+
             merged.Add(match);
         }
 
-        // Preserve all custom profiles and any previously saved profiles that were not rediscovered
+        // Preserve all custom profiles; for previously auto-discovered profiles, drop duplicates now superseded by a merged game
         foreach (var existing in existingList)
         {
-            if (!usedExistingIds.Contains(existing.Id))
-                merged.Add(existing);
+            if (usedExistingIds.Contains(existing.Id))
+                continue;
+
+            if (!existing.IsCustom)
+            {
+                var duplicateByInstall = !string.IsNullOrWhiteSpace(existing.InstallPath) &&
+                    merged.Any(m => !string.IsNullOrWhiteSpace(m.InstallPath) &&
+                                    string.Equals(PathSafety.NormalizePath(m.InstallPath), PathSafety.NormalizePath(existing.InstallPath), StringComparison.OrdinalIgnoreCase));
+
+                var duplicateByTargets = existing.Targets.Count > 0 &&
+                    existing.Targets.All(et => merged.Any(m => m.Targets.Any(mt =>
+                        string.Equals(PathSafety.NormalizePath(mt.Path), PathSafety.NormalizePath(et.Path), StringComparison.OrdinalIgnoreCase))));
+
+                if (duplicateByInstall || duplicateByTargets)
+                    continue;
+            }
+
+            merged.Add(existing);
         }
 
         return merged.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();

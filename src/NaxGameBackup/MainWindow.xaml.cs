@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
 
     private readonly object _settingsSync = new();
     private CancellationTokenSource? _activeOperationCts;
+    private CancellationTokenSource? _statsCts;
     private bool _isBusy;
     private bool _isInitializing = true;
     private bool _isUpdatingDriveUi;
@@ -64,7 +65,12 @@ public sealed partial class MainWindow : Window
         _driveMonitor.ExternalDriveConnected += DriveMonitor_ExternalDriveConnected;
         _driveMonitor.Start();
 
-        Closed += (_, _) => _driveMonitor.Dispose();
+        Closed += (_, _) =>
+        {
+            _statsCts?.Cancel();
+            _statsCts?.Dispose();
+            _driveMonitor.Dispose();
+        };
     }
 
     private AppSettings GetSettingsSnapshotForMonitor()
@@ -223,6 +229,39 @@ public sealed partial class MainWindow : Window
             _allGames.Add(new GameRowItem(game));
 
         ApplyGameFilter();
+        StartBackgroundStatsRefresh();
+    }
+
+    private void StartBackgroundStatsRefresh()
+    {
+        _statsCts?.Cancel();
+        _statsCts?.Dispose();
+        _statsCts = new CancellationTokenSource();
+        var ct = _statsCts.Token;
+        var rowsSnapshot = _allGames.ToList();
+
+        _ = Task.Run(() =>
+        {
+            foreach (var row in rowsSnapshot)
+            {
+                if (ct.IsCancellationRequested)
+                    break;
+
+                try
+                {
+                    var stats = TargetStatsCalculator.Compute(row.Profile, ct);
+                    DispatcherQueue.TryEnqueue(() => row.SetStats(stats));
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch
+                {
+                    // Skip inaccessible folders cleanly.
+                }
+            }
+        }, ct);
     }
 
     private void ApplyGameFilter()
@@ -551,6 +590,7 @@ public sealed partial class MainWindow : Window
             {
                 _settingsStore.SaveSettings(_settings);
                 row.RefreshDisplay();
+                StartBackgroundStatsRefresh();
                 StatusTextBlock.Text = $"Updated '{row.Profile.Name}'.";
             }
         }

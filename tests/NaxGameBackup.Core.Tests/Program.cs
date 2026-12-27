@@ -56,7 +56,11 @@ internal static class Program
 
             new("SettingsStoreTests", "backup_run_lock_prevents_concurrent_runs",
                 "Acquiring the cross-process backup run lock blocks a second concurrent acquisition until the first is released.",
-                BackupRunLockPreventsConcurrentRunsAsync)
+                BackupRunLockPreventsConcurrentRunsAsync),
+
+            new("TargetStatsTests", "target_stats_counts_actual_files_and_bytes_per_category",
+                "TargetStatsCalculator counts actual files and byte sizes per category rather than folder counts.",
+                TargetStatsCountsActualFilesAndBytesAsync)
         };
 
         int passed = 0;
@@ -506,5 +510,42 @@ internal static class Program
 
         Assert(!secondAcquired, "Second thread must not acquire the backup run lock while held.");
         return Task.CompletedTask;
+    }
+
+    private static async Task TargetStatsCountsActualFilesAndBytesAsync()
+    {
+        var root = CreateTempDir("stats");
+        try
+        {
+            var savesDir = Path.Combine(root, "saves");
+            var modsDir = Path.Combine(root, "mods");
+            Directory.CreateDirectory(savesDir);
+            Directory.CreateDirectory(Path.Combine(modsDir, "sub"));
+
+            await File.WriteAllTextAsync(Path.Combine(savesDir, "s1.sav"), "12345");
+            await File.WriteAllTextAsync(Path.Combine(savesDir, "s2.sav"), "1234567890");
+            await File.WriteAllTextAsync(Path.Combine(modsDir, "m1.archive"), "mod1");
+            await File.WriteAllTextAsync(Path.Combine(modsDir, "sub", "m2.lua"), "mod2");
+            await File.WriteAllTextAsync(Path.Combine(modsDir, "sub", "m3.lua"), "mod3");
+
+            var profile = new GameProfile
+            {
+                Name = "Stats Game",
+                Targets =
+                [
+                    new BackupTarget { Category = TargetCategory.Saves, Path = savesDir, Enabled = true },
+                    new BackupTarget { Category = TargetCategory.Mods, Path = modsDir, Enabled = true }
+                ]
+            };
+
+            var stats = TargetStatsCalculator.Compute(profile);
+            Assert(stats.Saves.FolderCount == 1 && stats.Saves.FileCount == 2 && stats.Saves.TotalBytes == 15,
+                $"Expected 2 save files (15 bytes), got {stats.Saves.FileCount} ({stats.Saves.TotalBytes}).");
+            Assert(stats.Mods.FolderCount == 1 && stats.Mods.FileCount == 3 && stats.Mods.TotalBytes == 12,
+                $"Expected 3 mod files (12 bytes), got {stats.Mods.FileCount} ({stats.Mods.TotalBytes}).");
+            Assert(stats.FormatSummary().Contains("Saves: 2 files") && stats.FormatSummary().Contains("Mods: 3 files"),
+                $"Unexpected summary text: {stats.FormatSummary()}");
+        }
+        finally { CleanupDir(root); }
     }
 }
