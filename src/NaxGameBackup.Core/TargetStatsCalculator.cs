@@ -17,7 +17,7 @@ public sealed record GameTargetsStats(
         if (Mods.FolderCount > 0)
             parts.Add($"Mods: {FormatCount(Mods)}");
 
-        return parts.Count > 0 ? string.Join(" • ", parts) : "No enabled targets";
+        return parts.Count > 0 ? string.Join(" • ", parts) : "No save/mod folders detected yet (click Edit to add)";
     }
 
     private static string FormatCount(CategoryStats stats)

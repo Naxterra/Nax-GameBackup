@@ -38,11 +38,20 @@ public sealed class GameDiscoveryService
         (@"Plugins", "Plugins")
     ];
 
+    private static readonly (string SubPath, string Label)[] CommonInstallSavesSubPaths =
+    [
+        (@"SAVEDATA", "Install Folder Saves"),
+        (@"SaveData", "Install Folder Saves"),
+        (@"Saves", "Install Folder Saves"),
+        (@"SaveGames", "Install Folder Saves")
+    ];
+
     private static readonly (string SubPath, string Label)[] CommonInstallSettingsSubPaths =
     [
         (@"WTF", "WoW Account & AddOn Settings"),
         (@"engine\config\platform\pc", "Engine Config"),
-        (@"r6\config", "Game Input & Config")
+        (@"r6\config", "Game Input & Config"),
+        (@"conf", "Game Config")
     ];
 
     private sealed record KnownGameRule(
@@ -286,9 +295,16 @@ public sealed class GameDiscoveryService
         // 4. Standalone folders in Saved Games and Documents\My Games
         DiscoverStandaloneFolders(discovered);
 
-        // Keep only games that actually have at least one existing target folder
+        // Keep all launcher-installed games (even if 0 targets detected yet, unchecked by default)
+        // and any standalone detected folders that have at least one target.
+        foreach (var game in discovered.Values)
+        {
+            if (game.Targets.Count == 0)
+                game.Enabled = false;
+        }
+
         var validDiscovered = discovered.Values
-            .Where(g => g.Targets.Count > 0)
+            .Where(g => g.Targets.Count > 0 || g.Launcher != GameLauncher.Detected)
             .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -706,6 +722,22 @@ public sealed class GameDiscoveryService
             }
         }
 
+        foreach (var (subPath, label) in CommonInstallSavesSubPaths)
+        {
+            var candidate = Path.Combine(game.InstallPath, subPath);
+            if (Directory.Exists(candidate))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Saves,
+                    Label = label,
+                    Path = PathSafety.NormalizePath(candidate),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+        }
+
         foreach (var (subPath, label) in CommonInstallSettingsSubPaths)
         {
             var candidate = Path.Combine(game.InstallPath, subPath);
@@ -722,12 +754,17 @@ public sealed class GameDiscoveryService
             }
         }
 
-        // Detect Unreal Engine project-named ~mods folders (<InstallPath>\<ProjectName>\Content\Paks\~mods)
+        // Detect Unreal Engine project-named ~mods folders AND matching %LOCALAPPDATA%\<ProjectName>\Saved folders
         try
         {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             foreach (var subDir in Directory.GetDirectories(game.InstallPath))
             {
-                var unrealMods = Path.Combine(subDir, "Content", "Paks", "~mods");
+                var paksDir = Path.Combine(subDir, "Content", "Paks");
+                if (!Directory.Exists(paksDir))
+                    continue;
+
+                var unrealMods = Path.Combine(paksDir, "~mods");
                 if (Directory.Exists(unrealMods))
                 {
                     AddTargetIfUnique(game, new BackupTarget
@@ -738,6 +775,38 @@ public sealed class GameDiscoveryService
                         Enabled = true,
                         IsAutoDetected = true
                     });
+                }
+
+                var projectName = Path.GetFileName(subDir);
+                if (!string.IsNullOrWhiteSpace(projectName) &&
+                    !string.Equals(projectName, "Engine", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(localAppData))
+                {
+                    var projectLocalDir = Path.Combine(localAppData, projectName);
+                    var unrealSaves = Path.Combine(projectLocalDir, "Saved", "SaveGames");
+                    var unrealConfig = Path.Combine(projectLocalDir, "Saved", "Config");
+                    if (Directory.Exists(unrealSaves))
+                    {
+                        AddTargetIfUnique(game, new BackupTarget
+                        {
+                            Category = TargetCategory.Saves,
+                            Label = "Unreal SaveGames",
+                            Path = PathSafety.NormalizePath(unrealSaves),
+                            Enabled = true,
+                            IsAutoDetected = true
+                        });
+                    }
+                    if (Directory.Exists(unrealConfig))
+                    {
+                        AddTargetIfUnique(game, new BackupTarget
+                        {
+                            Category = TargetCategory.Settings,
+                            Label = "Unreal Config",
+                            Path = PathSafety.NormalizePath(unrealConfig),
+                            Enabled = true,
+                            IsAutoDetected = true
+                        });
+                    }
                 }
             }
         }

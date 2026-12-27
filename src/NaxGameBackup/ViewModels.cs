@@ -45,7 +45,7 @@ public sealed class GameRowItem : INotifyPropertyChanged
             if (saves > 0) parts.Add($"Saves ({saves} {(saves == 1 ? "folder" : "folders")})");
             if (settings > 0) parts.Add($"Settings ({settings} {(settings == 1 ? "folder" : "folders")})");
             if (mods > 0) parts.Add($"Mods ({mods} {(mods == 1 ? "folder" : "folders")})");
-            return parts.Count > 0 ? string.Join(" • ", parts) : "No enabled targets";
+            return parts.Count > 0 ? string.Join(" • ", parts) : "No save/mod folders detected yet (click Edit to add)";
         }
     }
 
