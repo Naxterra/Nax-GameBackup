@@ -18,37 +18,51 @@ public sealed record GameTargetsStats(
     CategoryStats Mods,
     IReadOnlyList<TargetFolderStats> Folders)
 {
-    public string FormatSummary()
+    public string FormatSummary(bool german = false)
     {
         var parts = new List<string>();
         if (Saves.FolderCount > 0)
-            parts.Add($"Saves: {FormatSizeAndFiles(Saves)}");
+            parts.Add($"{(german ? "Spielstände" : "Saves")}: {FormatSizeAndFiles(Saves, german)}");
         if (Settings.FolderCount > 0)
-            parts.Add($"Settings: {FormatSizeAndFiles(Settings)}");
+            parts.Add($"{(german ? "Einstellungen" : "Settings")}: {FormatSizeAndFiles(Settings, german)}");
         if (Mods.FolderCount > 0)
-            parts.Add($"Mods: {FormatMods(Mods)}");
+            parts.Add($"Mods: {FormatMods(Mods, german)}");
 
         return parts.Count > 0
             ? string.Join(" • ", parts)
-            : "No save/mod folders detected yet (click Edit to add)";
+            : (german
+                ? "Noch keine Ordner erkannt (auf Bearbeiten klicken)"
+                : "No save/mod folders detected yet (click Edit to add)");
     }
 
-    public string FormatTooltip()
+    public string FormatTooltip(bool german = false)
     {
         if (Folders.Count == 0)
-            return "No enabled folders. Click Edit to add saves, settings, or mod folders.";
+            return german
+                ? "Keine aktiven Ordner. Auf Bearbeiten klicken, um Spielstände, Einstellungen oder Mods hinzuzufügen."
+                : "No enabled folders. Click Edit to add saves, settings, or mod folders.";
 
         var sb = new StringBuilder();
         foreach (var group in Folders.GroupBy(f => f.Category))
         {
             if (sb.Length > 0) sb.AppendLine();
-            sb.AppendLine($"{group.Key}:");
+            var groupHeader = group.Key switch
+            {
+                TargetCategory.Saves => german ? "Spielstände" : "Saves",
+                TargetCategory.Settings => german ? "Einstellungen" : "Settings",
+                _ => "Mods"
+            };
+            sb.AppendLine($"{groupHeader}:");
             foreach (var f in group)
             {
-                var fileWord = f.FileCount == 1 ? "file" : "files";
+                var fileWord = german
+                    ? (f.FileCount == 1 ? "Datei" : "Dateien")
+                    : (f.FileCount == 1 ? "file" : "files");
                 if (f.Category == TargetCategory.Mods && f.ModCount > 0)
                 {
-                    var modWord = f.ModCount == 1 ? "mod" : "mods";
+                    var modWord = german
+                        ? (f.ModCount == 1 ? "Mod" : "Mods")
+                        : (f.ModCount == 1 ? "mod" : "mods");
                     sb.AppendLine($"  • {f.Label}: {f.ModCount:N0} {modWord}, {f.FileCount:N0} {fileWord} ({ExternalDriveInfo.FormatBytes(f.TotalBytes)})");
                 }
                 else
@@ -60,27 +74,33 @@ public sealed record GameTargetsStats(
         return sb.ToString().TrimEnd();
     }
 
-    private static string FormatSizeAndFiles(CategoryStats stats)
+    private static string FormatSizeAndFiles(CategoryStats stats, bool german)
     {
         if (stats.FileCount == 0)
-            return "empty";
+            return german ? "leer" : "empty";
 
-        var fileWord = stats.FileCount == 1 ? "file" : "files";
+        var fileWord = german
+            ? (stats.FileCount == 1 ? "Datei" : "Dateien")
+            : (stats.FileCount == 1 ? "file" : "files");
         return $"{ExternalDriveInfo.FormatBytes(stats.TotalBytes)} ({stats.FileCount:N0} {fileWord})";
     }
 
-    private static string FormatMods(CategoryStats stats)
+    private static string FormatMods(CategoryStats stats, bool german)
     {
         if (stats.FileCount == 0)
-            return "0 mods";
+            return german ? "0 Mods" : "0 mods";
 
         if (stats.ModCount > 0)
         {
-            var modWord = stats.ModCount == 1 ? "mod" : "mods";
+            var modWord = german
+                ? (stats.ModCount == 1 ? "Mod" : "Mods")
+                : (stats.ModCount == 1 ? "mod" : "mods");
             return $"{stats.ModCount:N0} {modWord} ({ExternalDriveInfo.FormatBytes(stats.TotalBytes)})";
         }
 
-        var fileWord = stats.FileCount == 1 ? "file" : "files";
+        var fileWord = german
+            ? (stats.FileCount == 1 ? "Datei" : "Dateien")
+            : (stats.FileCount == 1 ? "file" : "files");
         return $"{ExternalDriveInfo.FormatBytes(stats.TotalBytes)} ({stats.FileCount:N0} {fileWord})";
     }
 }

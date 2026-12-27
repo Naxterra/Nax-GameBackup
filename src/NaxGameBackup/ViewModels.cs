@@ -62,14 +62,14 @@ public sealed class GameRowItem : INotifyPropertyChanged
         get
         {
             if (_stats is not null)
-                return _stats.FormatSummary();
+                return _stats.FormatSummary(Strings.IsGerman);
 
             var saves = Profile.Targets.Count(t => t.Enabled && t.Category == TargetCategory.Saves);
             var settings = Profile.Targets.Count(t => t.Enabled && t.Category == TargetCategory.Settings);
             var mods = Profile.Targets.Count(t => t.Enabled && t.Category == TargetCategory.Mods);
             var parts = new List<string>();
-            if (saves > 0) parts.Add($"Saves ({saves})");
-            if (settings > 0) parts.Add($"Settings ({settings})");
+            if (saves > 0) parts.Add($"{Strings.T("Saves", "Spielstände")} ({saves})");
+            if (settings > 0) parts.Add($"{Strings.T("Settings", "Einstellungen")} ({settings})");
             if (mods > 0) parts.Add($"Mods ({mods})");
             return parts.Count > 0
                 ? string.Join(" • ", parts)
@@ -77,7 +77,7 @@ public sealed class GameRowItem : INotifyPropertyChanged
         }
     }
 
-    public string TargetsTooltip => _stats?.FormatTooltip() ?? Strings.T("Counting files...", "Dateien werden gezählt...");
+    public string TargetsTooltip => _stats?.FormatTooltip(Strings.IsGerman) ?? Strings.T("Counting files...", "Dateien werden gezählt...");
 
     public string BackupButtonLabel => Strings.T("Backup", "Sichern");
     public string EditButtonLabel => Strings.T("Edit", "Bearbeiten");
@@ -127,6 +127,35 @@ public sealed class SnapshotDisplayItem
     public string Title => $"{Snapshot.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
     public string Subtitle => $"{Snapshot.FileCount} {Strings.T("files", "Dateien")} • {ExternalDriveInfo.FormatBytes(Snapshot.TotalBytes)}";
     public override string ToString() => $"{Title} ({Subtitle})";
+}
+
+public sealed class DriveDisplayItem
+{
+    public ExternalDriveInfo Drive { get; }
+
+    public DriveDisplayItem(ExternalDriveInfo drive)
+    {
+        Drive = drive;
+    }
+
+    public string DisplayText
+    {
+        get
+        {
+            var typeLabel = Drive.DriveType switch
+            {
+                "Fixed" => Strings.T("Fixed", "Festplatte"),
+                "Removable" => Strings.T("Removable", "Wechseldatenträger"),
+                "Network" => Strings.T("Network", "Netzwerk"),
+                _ => Drive.DriveType
+            };
+            var freeText = Strings.T("free", "frei");
+            var freeSize = ExternalDriveInfo.FormatBytes(Drive.AvailableFreeBytes);
+            return string.IsNullOrWhiteSpace(Drive.VolumeLabel)
+                ? $"{Drive.RootPath.TrimEnd('\\')} ({typeLabel}, {freeSize} {freeText})"
+                : $"{Drive.RootPath.TrimEnd('\\')} {Drive.VolumeLabel} ({typeLabel}, {freeSize} {freeText})";
+        }
+    }
 }
 
 public sealed class HistoryDisplayItem

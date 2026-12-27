@@ -131,15 +131,16 @@ public sealed partial class MainWindow : Window
         try
         {
             _availableDrives = DriveService.GetAvailableDrives();
-            DriveComboBox.ItemsSource = _availableDrives;
+            var displayItems = _availableDrives.Select(d => new DriveDisplayItem(d)).ToList();
+            DriveComboBox.ItemsSource = displayItems;
 
             var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
             if (!string.IsNullOrWhiteSpace(resolvedRoot))
             {
                 BackupRootTextBox.Text = resolvedRoot;
                 var rootLetter = Path.GetPathRoot(resolvedRoot);
-                var matched = _availableDrives.FirstOrDefault(d =>
-                    string.Equals(d.RootPath, rootLetter, StringComparison.OrdinalIgnoreCase));
+                var matched = displayItems.FirstOrDefault(d =>
+                    string.Equals(d.Drive.RootPath, rootLetter, StringComparison.OrdinalIgnoreCase));
                 DriveComboBox.SelectedItem = matched;
             }
             else if (!string.IsNullOrWhiteSpace(_settings.BackupRootPath))
@@ -149,11 +150,11 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                var preferred = _availableDrives.FirstOrDefault(d => d.IsRemovableOrExternal);
+                var preferred = displayItems.FirstOrDefault(d => d.Drive.IsRemovableOrExternal);
                 if (preferred is not null)
                 {
                     DriveComboBox.SelectedItem = preferred;
-                    SetBackupRoot(Path.Combine(preferred.RootPath, "Nax-GameBackups"), preferred);
+                    SetBackupRoot(Path.Combine(preferred.Drive.RootPath, "Nax-GameBackups"), preferred.Drive);
                 }
             }
 
@@ -171,7 +172,6 @@ public sealed partial class MainWindow : Window
         IncludeSettingsCheckBox.IsChecked = _settings.BackupSettings;
         IncludeModsCheckBox.IsChecked = _settings.BackupMods;
         RetentionNumberBox.Value = Math.Clamp(_settings.MaxSnapshotsPerGame, 1, 100);
-        PruneModsToggle.IsOn = _settings.PruneDeletedModFiles;
         AutoConnectToggle.IsOn = _settings.AutoBackupOnDriveConnect;
         CooldownNumberBox.Value = Math.Clamp(_settings.AutoBackupCooldownHours, 1, 168);
         ScheduleTimeTextBox.Text = string.IsNullOrWhiteSpace(_settings.ScheduledBackupTime) ? "21:00" : _settings.ScheduledBackupTime;
@@ -183,7 +183,7 @@ public sealed partial class MainWindow : Window
             _ => 0
         };
         var version = typeof(MainWindow).Assembly.GetName().Version;
-        AppVersionText.Text = $"Version {(version is null ? "0.1.0" : $"{version.Major}.{version.Minor}.{version.Build}")}";
+        AppVersionText.Text = $"Version {(version is null ? "0.1.3" : $"{version.Major}.{version.Minor}.{version.Build}")}";
         UpdateScheduleStatusText();
     }
 
@@ -199,7 +199,7 @@ public sealed partial class MainWindow : Window
 
         GamesTab.Header = Strings.T("Games & Backup", "Spiele & Backup");
         RestoreTab.Header = Strings.T("Restore", "Wiederherstellen");
-        AutomationTab.Header = Strings.T("Automation & History", "Automatik & Verlauf");
+        AutomationTab.Header = Strings.T("Settings & History", "Einstellungen & Verlauf");
 
         SearchBox.PlaceholderText = Strings.T("Filter games...", "Spiele filtern...");
         ScanGamesButton.Content = Strings.T("Scan Games", "Spiele suchen");
@@ -229,12 +229,11 @@ public sealed partial class MainWindow : Window
         LanguageLabel.Text = Strings.T("Language / Sprache", "Sprache / Language");
         UpgradeFromSetupButton.Content = Strings.T("Upgrade from Setup File...", "Aus Setup-Datei aktualisieren...");
         BackupPolicyHeader.Text = Strings.T("Backup Policy", "Backup-Richtlinie");
-        RetentionLabel.Text = Strings.T("Snapshots to keep per game", "Snapshots pro Spiel behalten");
-        PruneModsToggle.Header = Strings.T("Mirror mod deletions", "Gelöschte Mods spiegeln");
-        PruneModsToggle.OnContent = Strings.T("Prune removed mod files from mirror", "Entfernte Mod-Dateien im Spiegel löschen");
-        PruneModsToggle.OffContent = Strings.T("Keep removed mod files in mirror", "Entfernte Mod-Dateien im Spiegel behalten");
+        RetentionLabel.Text = Strings.T("Snapshots to keep per game (Saves, Settings & Mods)", "Snapshots pro Spiel behalten (Spielstände, Einstellungen & Mods)");
         AutoConnectHeader.Text = Strings.T("Auto-Backup on External Drive Connect", "Auto-Backup beim Anschließen des Laufwerks");
         AutoConnectToggle.Header = Strings.T("Automatically back up when this external drive is plugged in", "Automatisch sichern, wenn das Laufwerk verbunden wird");
+        AutoConnectToggle.OnContent = Strings.T("On", "Ein");
+        AutoConnectToggle.OffContent = Strings.T("Off", "Aus");
         CooldownLabel.Text = Strings.T("Cooldown (hours)", "Sperrzeit (Stunden)");
         TaskSchedulerHeader.Text = Strings.T("Windows Task Scheduler", "Windows-Aufgabenplanung");
         TaskSchedulerNote.Text = Strings.T(
@@ -253,8 +252,10 @@ public sealed partial class MainWindow : Window
         foreach (var row in _allGames)
             row.RefreshDisplay();
 
-        UpdateDriveStatusBadge();
+        LoadDrives();
         UpdateScheduleStatusText();
+        if (!_isBusy)
+            StatusTextBlock.Text = Strings.T("Ready.", "Bereit.");
     }
 
     private void UpdateDriveStatusBadge()
@@ -407,7 +408,7 @@ public sealed partial class MainWindow : Window
         if (_isBusy)
             return;
 
-        SetBusy(true, "Scanning installed games and save folders...");
+        SetBusy(true, Strings.T("Scanning installed games and save folders...", "Installierte Spiele und Speicherordner werden durchsucht..."));
         OperationProgressBar.IsIndeterminate = true;
         try
         {
@@ -418,12 +419,12 @@ public sealed partial class MainWindow : Window
             RebuildGameRows();
 
             SetBusy(false, showStatus
-                ? $"Discovered {_settings.Games.Count} games with saves, settings, or mods."
-                : "Ready.");
+                ? Strings.T($"Discovered {_settings.Games.Count} games with saves, settings, or mods.", $"{_settings.Games.Count} Spiele mit Spielständen, Einstellungen oder Mods gefunden.")
+                : Strings.T("Ready.", "Bereit."));
         }
         catch (Exception ex)
         {
-            SetBusy(false, $"Scan failed: {ex.Message}");
+            SetBusy(false, Strings.T($"Scan failed: {ex.Message}", $"Suche fehlgeschlagen: {ex.Message}"));
         }
         finally
         {
@@ -465,9 +466,13 @@ public sealed partial class MainWindow : Window
     private void UpdateScheduleStatusText()
     {
         var installed = TaskSchedulerService.IsScheduledTaskInstalled();
+        var freqLocalized = string.Equals(_settings.ScheduledBackupFrequency, "Weekly", StringComparison.OrdinalIgnoreCase)
+            ? Strings.T("Weekly", "Wöchentlich")
+            : Strings.T("Daily", "Täglich");
+
         ScheduleStatusText.Text = installed
-            ? $"Status: Active ({_settings.ScheduledBackupFrequency} at {_settings.ScheduledBackupTime})"
-            : "Status: Not scheduled";
+            ? Strings.T($"Status: Active ({freqLocalized} at {_settings.ScheduledBackupTime})", $"Status: Aktiv ({freqLocalized} um {_settings.ScheduledBackupTime})")
+            : Strings.T("Status: Not scheduled", "Status: Nicht geplant");
     }
 
     private void SetBusy(bool busy, string? status = null)
@@ -546,13 +551,26 @@ public sealed partial class MainWindow : Window
                 row.RefreshDisplay();
 
             var summaryText = summary.Cancelled
-                ? $"Cancelled after {summary.SucceededCount} game(s), {summary.TotalFilesCopied} files copied."
-                : $"{summary.SucceededCount} succeeded, {summary.FailedCount} failed, {summary.TotalFilesCopied} files ({ExternalDriveInfo.FormatBytes(summary.TotalBytesCopied)}).";
+                ? Strings.T(
+                    $"Cancelled after {summary.SucceededCount} game(s), {summary.TotalFilesCopied} files copied.",
+                    $"Abgebrochen nach {summary.SucceededCount} Spiel(en), {summary.TotalFilesCopied} Dateien kopiert.")
+                : Strings.T(
+                    $"{summary.SucceededCount} succeeded, {summary.FailedCount} failed, {summary.TotalFilesCopied} files ({ExternalDriveInfo.FormatBytes(summary.TotalBytesCopied)}).",
+                    $"{summary.SucceededCount} erfolgreich, {summary.FailedCount} fehlgeschlagen, {summary.TotalFilesCopied} Dateien ({ExternalDriveInfo.FormatBytes(summary.TotalBytesCopied)}).");
+
+            var localizedTrigger = trigger switch
+            {
+                "Manual" => Strings.T("Manual", "Manuell"),
+                "Manual (Forced)" => Strings.T("Manual (Forced)", "Manuell (Erzwungen)"),
+                "Manual (Single)" => Strings.T("Manual (Single)", "Manuell (Einzeln)"),
+                "Auto-Connect" => Strings.T("Auto-Connect", "Auto-Verbindung"),
+                _ => trigger
+            };
 
             _settingsStore.AppendHistory(new BackupHistoryEntry
             {
                 TimestampUtc = summary.FinishedUtc,
-                Trigger = trigger,
+                Trigger = localizedTrigger,
                 BackupRootPath = summary.BackupRootPath,
                 GamesSucceeded = summary.SucceededCount,
                 GamesFailed = summary.FailedCount,
@@ -564,7 +582,7 @@ public sealed partial class MainWindow : Window
 
             LoadHistory();
             UpdateDriveStatusBadge();
-            SetBusy(false, $"Backup finished: {summaryText}");
+            SetBusy(false, Strings.T($"Backup finished: {summaryText}", $"Backup abgeschlossen: {summaryText}"));
 
             if (summary.FailedCount > 0)
             {
@@ -599,10 +617,10 @@ public sealed partial class MainWindow : Window
 
     private void DriveComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isInitializing || _isUpdatingDriveUi || DriveComboBox.SelectedItem is not ExternalDriveInfo drive)
+        if (_isInitializing || _isUpdatingDriveUi || DriveComboBox.SelectedItem is not DriveDisplayItem item)
             return;
 
-        SetBackupRoot(Path.Combine(drive.RootPath, "Nax-GameBackups"), drive);
+        SetBackupRoot(Path.Combine(item.Drive.RootPath, "Nax-GameBackups"), item.Drive);
     }
 
     private void BackupRootTextBox_LostFocus(object sender, RoutedEventArgs e)
@@ -873,7 +891,6 @@ public sealed partial class MainWindow : Window
         {
             if (!double.IsNaN(RetentionNumberBox.Value))
                 _settings.MaxSnapshotsPerGame = (int)Math.Clamp(RetentionNumberBox.Value, 1, 100);
-            _settings.PruneDeletedModFiles = PruneModsToggle.IsOn;
             _settings.AutoBackupOnDriveConnect = AutoConnectToggle.IsOn;
             if (!double.IsNaN(CooldownNumberBox.Value))
                 _settings.AutoBackupCooldownHours = (int)Math.Clamp(CooldownNumberBox.Value, 1, 168);

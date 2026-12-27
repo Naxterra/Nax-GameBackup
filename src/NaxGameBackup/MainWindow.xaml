@@ -65,7 +65,7 @@
 
                     <ComboBox x:Name="DriveComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
                               PlaceholderText="Select external drive..."
-                              DisplayMemberPath="DisplayName"
+                              DisplayMemberPath="DisplayText"
                               SelectionChanged="DriveComboBox_SelectionChanged" />
 
                     <TextBox x:Name="BackupRootTextBox" Grid.Column="1"
@@ -281,17 +281,11 @@
                             <StackPanel Spacing="12">
                                 <TextBlock x:Name="BackupPolicyHeader" Text="Backup Policy" Style="{StaticResource SubtitleTextBlockStyle}" />
 
-                                <StackPanel Orientation="Horizontal" Spacing="16">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock x:Name="RetentionLabel" Text="Snapshots to keep per game" />
-                                        <NumberBox x:Name="RetentionNumberBox" Minimum="1" Maximum="100" Value="10"
-                                                   SpinButtonPlacementMode="Inline" Width="150"
-                                                   ValueChanged="PolicySettings_Changed" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="PruneModsToggle" Header="Mirror mod deletions"
-                                                  OnContent="Prune removed mod files from mirror"
-                                                  OffContent="Keep removed mod files in mirror"
-                                                  IsOn="True" Toggled="PolicySettings_Changed" />
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="RetentionLabel" Text="Snapshots to keep per game (Saves, Settings &amp; Mods)" />
+                                    <NumberBox x:Name="RetentionNumberBox" Minimum="1" Maximum="100" Value="10"
+                                               SpinButtonPlacementMode="Inline" Width="160" HorizontalAlignment="Left"
+                                               ValueChanged="PolicySettings_Changed" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
