@@ -22,9 +22,9 @@ internal static class Program
                 "When snapshot count exceeds MaxSnapshotsPerGame, oldest snapshots are pruned while the newest completed snapshots remain intact.",
                 BackupPrunesOldestSnapshotsBeyondRetentionAsync),
 
-            new("BackupEngineTests", "backup_mirrors_mods_incrementally_and_prunes_deleted_mod_files",
-                "Mod folders are incrementally mirrored, unchanged files are skipped, and removed mod files are pruned from the mirror without touching source.",
-                BackupMirrorsModsIncrementallyAndPrunesDeletedAsync),
+            new("BackupEngineTests", "backup_creates_versioned_mod_snapshots_with_hardlinks_and_prunes_old_versions",
+                "Mod backups create timestamped versioned snapshots, skip unchanged runs, hardlink unchanged files, and preserve older versions.",
+                BackupCreatesVersionedModSnapshotsAsync),
 
             new("BackupEngineTests", "backup_rejects_overlapping_source_and_destination_paths",
                 "A backup fails safely when the destination backup root overlaps a source folder.",
@@ -234,9 +234,9 @@ internal static class Program
         finally { CleanupDir(root); }
     }
 
-    private static async Task BackupMirrorsModsIncrementallyAndPrunesDeletedAsync()
+    private static async Task BackupCreatesVersionedModSnapshotsAsync()
     {
-        var root = CreateTempDir("mods");
+        var root = CreateTempDir("mods_ver");
         try
         {
             var modsDir = Path.Combine(root, "src", "mods");
@@ -245,8 +245,8 @@ internal static class Program
 
             var modA = Path.Combine(modsDir, "modA.archive");
             var modB = Path.Combine(modsDir, "modB.archive");
-            await File.WriteAllTextAsync(modA, "archive-A");
-            await File.WriteAllTextAsync(modB, "archive-B");
+            await File.WriteAllTextAsync(modA, "archive-A-v1");
+            await File.WriteAllTextAsync(modB, "archive-B-v1");
 
             var game = new GameProfile
             {
@@ -254,21 +254,41 @@ internal static class Program
                 Name = "Modded Game",
                 Targets = [new BackupTarget { Id = "t_mods", Category = TargetCategory.Mods, Path = modsDir }]
             };
-            var settings = new AppSettings { BackupRootPath = backupRoot, PruneDeletedModFiles = true };
+            var settings = new AppSettings { BackupRootPath = backupRoot, MaxSnapshotsPerGame = 5 };
             var engine = new BackupEngine();
 
+            // Run 1: creates mod snapshot v1
             var run1 = await engine.RunBackupAsync(settings, [game], backupRoot);
-            Assert(run1.Results[0].FilesCopied == 2, "First mod mirror should copy 2 files.");
+            Assert(run1.Results[0].FilesCopied == 2, "First mod snapshot should copy 2 files.");
 
-            // Second run with no changes should skip both
+            // Run 2: unchanged mods -> no new snapshot created
             var run2 = await engine.RunBackupAsync(settings, [game], backupRoot);
-            Assert(run2.Results[0].FilesCopied == 0 && run2.Results[0].FilesSkipped == 2, "Second mod mirror should skip unchanged files.");
+            Assert(run2.Results[0].FilesCopied == 0 && run2.Results[0].FilesSkipped == 2, "Second unchanged mod run should skip.");
 
-            // Delete modB from source, third run should prune modB from mirror while keeping modA
-            File.Delete(modB);
+            // Run 3: update modB -> creates mod snapshot v2, hardlinks unchanged modA, preserves old modB in v1
+            await Task.Delay(50);
+            await File.WriteAllTextAsync(modB, "archive-B-v2-updated");
+            File.SetLastWriteTimeUtc(modB, DateTime.UtcNow.AddSeconds(5));
             var run3 = await engine.RunBackupAsync(settings, [game], backupRoot);
-            Assert(run3.Results[0].ModFilesPruned == 1, "Third mod mirror should prune 1 deleted mod file.");
-            Assert(File.Exists(modA), "Source modA must remain untouched.");
+            Assert(run3.Results[0].FilesCopied == 1 && run3.Results[0].FilesSkipped == 1,
+                $"Expected 1 copied and 1 hardlinked/skipped on v2, got copied={run3.Results[0].FilesCopied}, skipped={run3.Results[0].FilesSkipped}.");
+
+            var restoreEngine = new RestoreEngine();
+            var backups = restoreEngine.DiscoverBackups(backupRoot);
+            Assert(backups[0].ModSnapshots.Count == 2, $"Expected 2 mod snapshots, got {backups[0].ModSnapshots.Count}.");
+
+            // Restore from older v1 snapshot -> modB should roll back to "archive-B-v1"
+            var olderV1 = backups[0].ModSnapshots[^1];
+            var restoreRes = await restoreEngine.RestoreAsync(new RestoreRequest
+            {
+                Game = backups[0],
+                ModSnapshot = olderV1,
+                RestoreSaves = false,
+                RestoreSettings = false,
+                RestoreMods = true
+            });
+            Assert(restoreRes.Succeeded, $"Mod version rollback failed: {restoreRes.ErrorMessage}");
+            Assert(await File.ReadAllTextAsync(modB) == "archive-B-v1", "Rolling back to mod snapshot v1 must restore old modB content.");
         }
         finally { CleanupDir(root); }
     }
@@ -602,7 +622,7 @@ internal static class Program
                 $"Expected only the 1 settings file to be copied, got {summary.TotalFilesCopied}.");
 
             var backups = new RestoreEngine().DiscoverBackups(backupRoot);
-            Assert(backups.Count == 1 && !backups[0].HasModMirror, "Mods should not be mirrored when BackupMods is false.");
+            Assert(backups.Count == 1 && !backups[0].HasModBackup, "Mods should not be backed up when BackupMods is false.");
             Assert(backups[0].Snapshots.Count == 1 && backups[0].Snapshots[0].Targets.All(t => t.Category == TargetCategory.Settings),
                 "Snapshot should contain only Settings when BackupSaves is false.");
         }

@@ -190,8 +190,8 @@ public sealed partial class MainWindow : Window
     private void ApplyLanguage()
     {
         SubtitleText.Text = Strings.T(
-            "Versioned snapshots for saves & settings, incremental mirror for mods",
-            "Versionierte Snapshots für Spielstände & Einstellungen, inkrementeller Spiegel für Mods");
+            "Versioned snapshots for saves, settings & mods (NTFS hardlinks)",
+            "Versionierte Snapshots für Spielstände, Einstellungen & Mods (NTFS-Hardlinks)");
         DriveComboBox.PlaceholderText = Strings.T("Select external drive...", "Externes Laufwerk wählen...");
         BackupRootTextBox.PlaceholderText = Strings.T("External backup folder (e.g. G:\\Nax-GameBackups)", "Externer Backup-Ordner (z. B. G:\\Nax-GameBackups)");
         BrowseRootButton.Content = Strings.T("Browse...", "Durchsuchen...");
@@ -213,10 +213,12 @@ public sealed partial class MainWindow : Window
 
         RefreshBackupsButton.Content = Strings.T("Scan External Drive Backups", "Backups auf Laufwerk suchen");
         SnapshotHeaderText.Text = Strings.T("Snapshot (Saves & Settings)", "Snapshot (Spielstände & Einstellungen)");
+        ModSnapshotHeaderText.Text = Strings.T("Mod Version (Snapshot)", "Mod-Version (Snapshot)");
+        ModSnapshotComboBox.PlaceholderText = Strings.T("No mod versions found", "Keine Mod-Versionen gefunden");
         WhatToRestoreHeaderText.Text = Strings.T("What to restore", "Wiederherstellen");
         RestoreSavesCheckBox.Content = Strings.T("Restore Saves", "Spielstände wiederherstellen");
         RestoreSettingsCheckBox.Content = Strings.T("Restore Game & User Settings", "Spiel- & Benutzereinstellungen wiederherstellen");
-        RestoreModsCheckBox.Content = Strings.T("Restore Mods (from incremental mirror)", "Mods wiederherstellen (aus Spiegel)");
+        RestoreModsCheckBox.Content = Strings.T("Restore Mods (from selected version)", "Mods wiederherstellen (gewählte Version)");
         RestoreSafetyNoteText.Text = Strings.T(
             "Safety: Before overwriting any local saves or settings, Nax-GameBackup automatically saves a pre-restore copy under %LOCALAPPDATA%\\Nax-GameBackup\\PreRestore.",
             "Sicherheit: Vor dem Überschreiben lokaler Spielstände oder Einstellungen legt Nax-GameBackup automatisch eine Sicherungskopie unter %LOCALAPPDATA%\\Nax-GameBackup\\PreRestore an.");
@@ -752,8 +754,9 @@ public sealed partial class MainWindow : Window
     {
         if (RestoreGamesListView.SelectedItem is not BackedUpGameInfo selected)
         {
-            SelectedRestoreGameTitle.Text = "Select a backed-up game on the left";
+            SelectedRestoreGameTitle.Text = Strings.T("Select a backed-up game on the left", "Links ein gesichertes Spiel auswählen");
             SnapshotComboBox.ItemsSource = null;
+            ModSnapshotComboBox.ItemsSource = null;
             RestoreNowButton.IsEnabled = false;
             OpenBackupFolderButton.IsEnabled = false;
             return;
@@ -763,11 +766,16 @@ public sealed partial class MainWindow : Window
         var items = selected.Snapshots.Select(s => new SnapshotDisplayItem(s)).ToList();
         SnapshotComboBox.ItemsSource = items;
         SnapshotComboBox.SelectedIndex = items.Count > 0 ? 0 : -1;
-        RestoreModsCheckBox.IsEnabled = selected.HasModMirror;
-        if (!selected.HasModMirror)
+
+        var modItems = selected.ModSnapshots.Select(s => new SnapshotDisplayItem(s)).ToList();
+        ModSnapshotComboBox.ItemsSource = modItems;
+        ModSnapshotComboBox.SelectedIndex = modItems.Count > 0 ? 0 : -1;
+
+        RestoreModsCheckBox.IsEnabled = selected.HasModBackup;
+        if (!selected.HasModBackup)
             RestoreModsCheckBox.IsChecked = false;
 
-        RestoreNowButton.IsEnabled = !_isBusy && (items.Count > 0 || selected.HasModMirror);
+        RestoreNowButton.IsEnabled = !_isBusy && (items.Count > 0 || selected.HasModBackup);
         OpenBackupFolderButton.IsEnabled = Directory.Exists(selected.BackupFolderPath);
     }
 
@@ -777,6 +785,7 @@ public sealed partial class MainWindow : Window
             return;
 
         var snapshot = (SnapshotComboBox.SelectedItem as SnapshotDisplayItem)?.Snapshot;
+        var modSnapshot = (ModSnapshotComboBox.SelectedItem as SnapshotDisplayItem)?.Snapshot;
         var restoreSaves = RestoreSavesCheckBox.IsChecked == true;
         var restoreSettings = RestoreSettingsCheckBox.IsChecked == true;
         var restoreMods = RestoreModsCheckBox.IsChecked == true;
@@ -816,6 +825,7 @@ public sealed partial class MainWindow : Window
             {
                 Game = game,
                 Snapshot = snapshot,
+                ModSnapshot = modSnapshot,
                 RestoreSaves = restoreSaves,
                 RestoreSettings = restoreSettings,
                 RestoreMods = restoreMods

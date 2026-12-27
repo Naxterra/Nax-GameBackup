@@ -225,10 +225,16 @@
                                 </StackPanel>
 
                                 <StackPanel Spacing="6">
+                                    <TextBlock x:Name="ModSnapshotHeaderText" Text="Mod Version (Snapshot)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <ComboBox x:Name="ModSnapshotComboBox" HorizontalAlignment="Stretch"
+                                              PlaceholderText="No mod versions found" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="6">
                                     <TextBlock x:Name="WhatToRestoreHeaderText" Text="What to restore" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <CheckBox x:Name="RestoreSavesCheckBox" Content="Restore Saves" IsChecked="True" />
                                     <CheckBox x:Name="RestoreSettingsCheckBox" Content="Restore Game &amp; User Settings" IsChecked="True" />
-                                    <CheckBox x:Name="RestoreModsCheckBox" Content="Restore Mods (from incremental mirror)" IsChecked="False" />
+                                    <CheckBox x:Name="RestoreModsCheckBox" Content="Restore Mods (from selected version)" IsChecked="False" />
                                 </StackPanel>
 
                                 <TextBlock x:Name="RestoreSafetyNoteText" Text="Safety: Before overwriting any local saves or settings, Nax-GameBackup automatically saves a pre-restore copy under %LOCALAPPDATA%\Nax-GameBackup\PreRestore."

@@ -1,8 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace NaxGameBackup.Core;
 
-public sealed class BackupEngine
+public sealed partial class BackupEngine
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -181,13 +182,14 @@ public sealed class BackupEngine
                 WriteGameManifest(game, safeFolderName, gameBackupRoot, activeTargets);
             }
 
-            // 2. Incremental folder mirror for Mods
+            // 2. Versioned hardlink snapshots for Mods (zero extra disk space for unchanged files on NTFS)
             if (modTargets.Count > 0)
             {
-                await BackupModTargetsAsync(
+                await BackupModSnapshotsAsync(
                     gameBackupRoot,
                     modTargets,
-                    pruneDeletedModFiles,
+                    maxSnapshots,
+                    forceSnapshot,
                     result,
                     report,
                     cancellationToken).ConfigureAwait(false);
@@ -342,16 +344,20 @@ public sealed class BackupEngine
         }
     }
 
-    private static async Task BackupModTargetsAsync(
+    private static async Task BackupModSnapshotsAsync(
         string gameBackupRoot,
         List<BackupTarget> modTargets,
-        bool pruneDeletedModFiles,
+        int maxSnapshots,
+        bool forceSnapshot,
         GameBackupResult result,
         Action<string, string, long, int> report,
         CancellationToken cancellationToken)
     {
-        var modsRoot = PathSafety.EnsurePathWithinRoot(Path.Combine(gameBackupRoot, "mods"), gameBackupRoot);
-        Directory.CreateDirectory(modsRoot);
+        var modSnapshotsRoot = PathSafety.EnsurePathWithinRoot(Path.Combine(gameBackupRoot, "mod-snapshots"), gameBackupRoot);
+        Directory.CreateDirectory(modSnapshotsRoot);
+
+        var scannedByTarget = new Dictionary<string, List<(FileInfo File, string RelativePath)>>(StringComparer.OrdinalIgnoreCase);
+        var currentFingerprints = new Dictionary<string, List<FileSnapshotRecord>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var target in modTargets)
         {
@@ -363,93 +369,144 @@ public sealed class BackupEngine
                 continue;
             }
 
-            var safeTargetId = PathSafety.SanitizeFolderName(target.Id, "mods");
-            var destRoot = PathSafety.EnsurePathWithinRoot(Path.Combine(modsRoot, safeTargetId), modsRoot);
-            Directory.CreateDirectory(destRoot);
-
-            var sourceFiles = EnumerateTargetFiles(sourcePath, target.FilePattern, result.Warnings, cancellationToken);
-            var sourceRelativeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var (fileInfo, relativePath) in sourceFiles)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                sourceRelativeSet.Add(relativePath);
-
-                var destFile = PathSafety.CombineSafeRelative(destRoot, relativePath);
-                if (IsUnchanged(fileInfo, destFile))
+            var files = EnumerateTargetFiles(sourcePath, target.FilePattern, result.Warnings, cancellationToken);
+            scannedByTarget[target.Id] = files;
+            currentFingerprints[target.Id] = files
+                .Select(f => new FileSnapshotRecord
                 {
-                    result.FilesSkipped++;
-                    continue;
-                }
-
-                await CopyFileAtomicAsync(fileInfo.FullName, destFile, fileInfo.LastWriteTimeUtc, cancellationToken)
-                    .ConfigureAwait(false);
-
-                result.BytesCopied += fileInfo.Length;
-                result.FilesCopied++;
-                report("Mirroring Mods", relativePath, fileInfo.Length, 1);
-            }
-
-            if (pruneDeletedModFiles)
-            {
-                PruneDeletedMirrorFiles(destRoot, sourceRelativeSet, result, cancellationToken);
-            }
+                    RelativePath = f.RelativePath,
+                    SizeBytes = f.File.Length,
+                    LastWriteUtcTicks = f.File.LastWriteTimeUtc.Ticks
+                })
+                .OrderBy(r => r.RelativePath, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
-    }
 
-    private static void PruneDeletedMirrorFiles(
-        string mirrorRoot,
-        HashSet<string> sourceRelativeSet,
-        GameBackupResult result,
-        CancellationToken cancellationToken)
-    {
-        if (!Directory.Exists(mirrorRoot))
+        if (scannedByTarget.Count == 0)
             return;
 
-        var existingFiles = EnumerateTargetFiles(mirrorRoot, null, result.Warnings, cancellationToken);
-        foreach (var (fileInfo, relativePath) in existingFiles)
+        var completedModSnapshots = GetCompletedSnapshots(modSnapshotsRoot);
+        if (!forceSnapshot && completedModSnapshots.Count > 0 &&
+            SnapshotsMatch(completedModSnapshots[0].Manifest.TargetFiles, currentFingerprints))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!sourceRelativeSet.Contains(relativePath))
-            {
-                var safeFile = PathSafety.EnsurePathWithinRoot(fileInfo.FullName, mirrorRoot);
-                try
-                {
-                    File.Delete(safeFile);
-                    result.ModFilesPruned++;
-                }
-                catch (Exception ex)
-                {
-                    result.Warnings.Add($"Could not prune removed mod file '{relativePath}': {ex.Message}");
-                }
-            }
+            result.FilesSkipped += currentFingerprints.Values.Sum(list => list.Count);
+            return;
         }
 
-        // Remove empty directories left behind inside mirrorRoot
-        RemoveEmptySubdirectories(mirrorRoot, mirrorRoot);
+        string? previousSnapshotDir = completedModSnapshots.Count > 0 ? completedModSnapshots[0].FolderPath : null;
+        var legacyModsRoot = Path.Combine(gameBackupRoot, "mods");
+
+        var snapshotId = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd_HH-mm-ss");
+        var finalSnapshotDir = PathSafety.EnsurePathWithinRoot(Path.Combine(modSnapshotsRoot, snapshotId), modSnapshotsRoot);
+        if (Directory.Exists(finalSnapshotDir))
+        {
+            snapshotId = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd_HH-mm-ss_fff");
+            finalSnapshotDir = PathSafety.EnsurePathWithinRoot(Path.Combine(modSnapshotsRoot, snapshotId), modSnapshotsRoot);
+        }
+
+        var stagingDir = PathSafety.EnsurePathWithinRoot(
+            Path.Combine(modSnapshotsRoot, $"_staging_{snapshotId}_{Guid.NewGuid():N}"[..40]),
+            modSnapshotsRoot);
+
+        try
+        {
+            Directory.CreateDirectory(stagingDir);
+            long snapshotBytes = 0;
+            int snapshotFiles = 0;
+
+            foreach (var target in modTargets)
+            {
+                if (!scannedByTarget.TryGetValue(target.Id, out var files))
+                    continue;
+
+                var safeTargetId = PathSafety.SanitizeFolderName(target.Id, "mods");
+                var targetDestRoot = PathSafety.EnsurePathWithinRoot(Path.Combine(stagingDir, safeTargetId), stagingDir);
+                Directory.CreateDirectory(targetDestRoot);
+
+                string? prevTargetDir = previousSnapshotDir is not null
+                    ? Path.Combine(previousSnapshotDir, safeTargetId)
+                    : (Directory.Exists(Path.Combine(legacyModsRoot, safeTargetId))
+                        ? Path.Combine(legacyModsRoot, safeTargetId)
+                        : null);
+
+                foreach (var (fileInfo, relativePath) in files)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var destFile = PathSafety.CombineSafeRelative(targetDestRoot, relativePath);
+
+                    bool linked = false;
+                    if (prevTargetDir is not null)
+                    {
+                        var prevFile = PathSafety.CombineSafeRelative(prevTargetDir, relativePath);
+                        if (IsUnchanged(fileInfo, prevFile))
+                        {
+                            linked = TryCreateHardLink(destFile, prevFile);
+                        }
+                    }
+
+                    if (linked)
+                    {
+                        result.FilesSkipped++;
+                    }
+                    else
+                    {
+                        await CopyFileAtomicAsync(fileInfo.FullName, destFile, fileInfo.LastWriteTimeUtc, cancellationToken)
+                            .ConfigureAwait(false);
+                        result.BytesCopied += fileInfo.Length;
+                        result.FilesCopied++;
+                        report("Mod Snapshot", relativePath, fileInfo.Length, 1);
+                    }
+
+                    snapshotBytes += fileInfo.Length;
+                    snapshotFiles++;
+                }
+            }
+
+            var snapshotManifest = new SnapshotManifest
+            {
+                SnapshotId = snapshotId,
+                CreatedUtc = DateTimeOffset.UtcNow,
+                Completed = true,
+                TotalBytes = snapshotBytes,
+                FileCount = snapshotFiles,
+                Targets = modTargets.Where(t => scannedByTarget.ContainsKey(t.Id)).Select(ToManifestEntry).ToList(),
+                TargetFiles = currentFingerprints
+            };
+
+            var manifestPath = PathSafety.EnsurePathWithinRoot(Path.Combine(stagingDir, "snapshot.json"), stagingDir);
+            SettingsStore.WriteAtomic(manifestPath, JsonSerializer.Serialize(snapshotManifest, JsonOptions));
+
+            Directory.Move(stagingDir, finalSnapshotDir);
+            PruneOldSnapshots(modSnapshotsRoot, maxSnapshots, result);
+        }
+        catch
+        {
+            if (Directory.Exists(stagingDir))
+            {
+                try { Directory.Delete(stagingDir, recursive: true); } catch { }
+            }
+            throw;
+        }
     }
 
-    private static void RemoveEmptySubdirectories(string currentDir, string rootBoundary)
+    private static bool TryCreateHardLink(string newLinkPath, string existingFilePath)
     {
         try
         {
-            foreach (var subDir in Directory.GetDirectories(currentDir))
-            {
-                var info = new DirectoryInfo(subDir);
-                if (PathSafety.IsReparsePoint(info))
-                    continue;
+            var dir = Path.GetDirectoryName(newLinkPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
 
-                RemoveEmptySubdirectories(subDir, rootBoundary);
-                if (!Directory.EnumerateFileSystemEntries(subDir).Any())
-                {
-                    var safeDir = PathSafety.EnsurePathWithinRoot(subDir, rootBoundary);
-                    if (!string.Equals(safeDir, PathSafety.NormalizePath(rootBoundary), StringComparison.OrdinalIgnoreCase))
-                        Directory.Delete(safeDir, recursive: false);
-                }
-            }
+            return CreateHardLinkW(newLinkPath, existingFilePath, IntPtr.Zero);
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 
     private static void PruneOldSnapshots(string snapshotsRoot, int maxSnapshots, GameBackupResult result)
     {

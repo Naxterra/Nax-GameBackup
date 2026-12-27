@@ -179,14 +179,16 @@ public sealed class BackedUpGameInfo
     public string BackupFolderPath { get; set; } = string.Empty;
     public DateTimeOffset UpdatedUtc { get; set; }
     public List<SnapshotInfo> Snapshots { get; set; } = [];
+    public List<SnapshotInfo> ModSnapshots { get; set; } = [];
     public List<TargetManifestEntry> ModTargets { get; set; } = [];
-    public bool HasModMirror => ModTargets.Count > 0;
+    public bool HasModBackup => ModSnapshots.Count > 0 || ModTargets.Count > 0;
 }
 
 public sealed class RestoreRequest
 {
     public required BackedUpGameInfo Game { get; init; }
     public SnapshotInfo? Snapshot { get; init; }
+    public SnapshotInfo? ModSnapshot { get; init; }
     public bool RestoreSaves { get; init; } = true;
     public bool RestoreSettings { get; init; } = true;
     public bool RestoreMods { get; init; }

@@ -47,6 +47,19 @@ public sealed class RestoreEngine
                     })
                     .ToList();
 
+                var modSnapshotsRoot = Path.Combine(dir, "mod-snapshots");
+                var modSnapshots = BackupEngine.GetCompletedSnapshots(modSnapshotsRoot)
+                    .Select(s => new SnapshotInfo
+                    {
+                        SnapshotId = s.Manifest.SnapshotId,
+                        FolderPath = s.FolderPath,
+                        CreatedUtc = s.Manifest.CreatedUtc,
+                        FileCount = s.Manifest.FileCount,
+                        TotalBytes = s.Manifest.TotalBytes,
+                        Targets = s.Manifest.Targets
+                    })
+                    .ToList();
+
                 var modsRoot = Path.Combine(dir, "mods");
                 var modTargets = manifest.Targets
                     .Where(t => t.Category == TargetCategory.Mods &&
@@ -61,6 +74,7 @@ public sealed class RestoreEngine
                     BackupFolderPath = dir,
                     UpdatedUtc = manifest.UpdatedUtc,
                     Snapshots = snapshots,
+                    ModSnapshots = modSnapshots,
                     ModTargets = modTargets
                 });
             }
@@ -152,18 +166,25 @@ public sealed class RestoreEngine
                 }
             }
 
-            // 2. Restore Mods from mod mirror
+            // 2. Restore Mods from selected versioned mod snapshot (or legacy mirror fallback)
             if (request.RestoreMods)
             {
-                var modsRoot = PathSafety.EnsurePathWithinRoot(
-                    Path.Combine(request.Game.BackupFolderPath, "mods"),
-                    request.Game.BackupFolderPath);
+                var selectedModSnapshot = request.ModSnapshot ?? request.Game.ModSnapshots.FirstOrDefault();
+                var modBaseRoot = selectedModSnapshot is not null
+                    ? selectedModSnapshot.FolderPath
+                    : PathSafety.EnsurePathWithinRoot(
+                        Path.Combine(request.Game.BackupFolderPath, "mods"),
+                        request.Game.BackupFolderPath);
 
-                foreach (var target in request.Game.ModTargets)
+                var targetsToRestore = selectedModSnapshot is not null
+                    ? selectedModSnapshot.Targets
+                    : request.Game.ModTargets;
+
+                foreach (var target in targetsToRestore)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var safeTargetId = PathSafety.SanitizeFolderName(target.TargetId, "mods");
-                    var sourceDir = PathSafety.EnsurePathWithinRoot(Path.Combine(modsRoot, safeTargetId), modsRoot);
+                    var sourceDir = PathSafety.EnsurePathWithinRoot(Path.Combine(modBaseRoot, safeTargetId), modBaseRoot);
                     if (!Directory.Exists(sourceDir))
                         continue;
 

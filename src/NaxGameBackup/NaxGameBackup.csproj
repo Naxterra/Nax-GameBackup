@@ -8,7 +8,7 @@
     <AssemblyName>Nax-GameBackup</AssemblyName>
     <Product>Nax-GameBackup</Product>
     <Description>Backup and restore game saves, settings, and mods to an external drive</Description>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
