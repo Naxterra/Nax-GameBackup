@@ -42,12 +42,14 @@ public sealed partial class MainWindow : Window
         ConfigureWindowChrome();
 
         _settings = _settingsStore.LoadSettings();
+        Strings.SetLanguage(_settings.Language);
         GamesListView.ItemsSource = _visibleGames;
         RestoreGamesListView.ItemsSource = _backedUpGames;
         HistoryListView.ItemsSource = _historyItems;
 
         LoadDrives();
         ApplySettingsToUi();
+        ApplyLanguage();
         LoadHistory();
 
         RebuildGameRows();
@@ -89,6 +91,10 @@ public sealed partial class MainWindow : Window
         var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
         var appWindow = AppWindow.GetFromWindowId(windowId);
         appWindow.Resize(new SizeInt32(1140, 780));
+
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        if (File.Exists(iconPath))
+            appWindow.SetIcon(iconPath);
 
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
@@ -150,6 +156,76 @@ public sealed partial class MainWindow : Window
         CooldownNumberBox.Value = Math.Clamp(_settings.AutoBackupCooldownHours, 1, 168);
         ScheduleTimeTextBox.Text = string.IsNullOrWhiteSpace(_settings.ScheduledBackupTime) ? "21:00" : _settings.ScheduledBackupTime;
         ScheduleFrequencyCombo.SelectedIndex = string.Equals(_settings.ScheduledBackupFrequency, "Weekly", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        LanguageComboBox.SelectedIndex = _settings.Language?.ToLowerInvariant() switch
+        {
+            "de" => 1,
+            "en" => 2,
+            _ => 0
+        };
+        var version = typeof(MainWindow).Assembly.GetName().Version;
+        AppVersionText.Text = $"Version {(version is null ? "0.1.0" : $"{version.Major}.{version.Minor}.{version.Build}")}";
+        UpdateScheduleStatusText();
+    }
+
+    private void ApplyLanguage()
+    {
+        SubtitleText.Text = Strings.T(
+            "Versioned snapshots for saves & settings, incremental mirror for mods",
+            "Versionierte Snapshots für Spielstände & Einstellungen, inkrementeller Spiegel für Mods");
+        DriveComboBox.PlaceholderText = Strings.T("Select external drive...", "Externes Laufwerk wählen...");
+        BackupRootTextBox.PlaceholderText = Strings.T("External backup folder (e.g. G:\\Nax-GameBackups)", "Externer Backup-Ordner (z. B. G:\\Nax-GameBackups)");
+        BrowseRootButton.Content = Strings.T("Browse...", "Durchsuchen...");
+        RefreshDrivesButton.Content = Strings.T("Refresh Drives", "Laufwerke aktualisieren");
+
+        GamesTab.Header = Strings.T("Games & Backup", "Spiele & Backup");
+        RestoreTab.Header = Strings.T("Restore", "Wiederherstellen");
+        AutomationTab.Header = Strings.T("Automation & History", "Automatik & Verlauf");
+
+        SearchBox.PlaceholderText = Strings.T("Filter games...", "Spiele filtern...");
+        ScanGamesButton.Content = Strings.T("Scan Games", "Spiele suchen");
+        AddGameButton.Content = Strings.T("Add Custom Game", "Spiel hinzufügen");
+        BackupSelectedButton.Content = Strings.T("Backup Checked", "Ausgewählte sichern");
+        ForceSnapshotButton.Content = Strings.T("Force Snapshot", "Snapshot erzwingen");
+        IncludeInBackupLabel.Text = Strings.T("Include in backup:", "Im Backup enthalten:");
+        IncludeSavesCheckBox.Content = Strings.T("Saves", "Spielstände");
+        IncludeSettingsCheckBox.Content = Strings.T("Game & User Settings", "Spiel- & Benutzereinstellungen");
+        IncludeModsCheckBox.Content = Strings.T("Mods", "Mods");
+
+        RefreshBackupsButton.Content = Strings.T("Scan External Drive Backups", "Backups auf Laufwerk suchen");
+        SnapshotHeaderText.Text = Strings.T("Snapshot (Saves & Settings)", "Snapshot (Spielstände & Einstellungen)");
+        WhatToRestoreHeaderText.Text = Strings.T("What to restore", "Wiederherstellen");
+        RestoreSavesCheckBox.Content = Strings.T("Restore Saves", "Spielstände wiederherstellen");
+        RestoreSettingsCheckBox.Content = Strings.T("Restore Game & User Settings", "Spiel- & Benutzereinstellungen wiederherstellen");
+        RestoreModsCheckBox.Content = Strings.T("Restore Mods (from incremental mirror)", "Mods wiederherstellen (aus Spiegel)");
+        RestoreSafetyNoteText.Text = Strings.T(
+            "Safety: Before overwriting any local saves or settings, Nax-GameBackup automatically saves a pre-restore copy under %LOCALAPPDATA%\\Nax-GameBackup\\PreRestore.",
+            "Sicherheit: Vor dem Überschreiben lokaler Spielstände oder Einstellungen legt Nax-GameBackup automatisch eine Sicherungskopie unter %LOCALAPPDATA%\\Nax-GameBackup\\PreRestore an.");
+        RestoreNowButton.Content = Strings.T("Restore Selected", "Auswahl wiederherstellen");
+        OpenBackupFolderButton.Content = Strings.T("Open Backup Folder", "Backup-Ordner öffnen");
+
+        AppAndUpdatesHeader.Text = Strings.T("App, Language & Upgrade", "App, Sprache & Upgrade");
+        LanguageLabel.Text = Strings.T("Language / Sprache", "Sprache / Language");
+        UpgradeFromSetupButton.Content = Strings.T("Upgrade from Setup File...", "Aus Setup-Datei aktualisieren...");
+        BackupPolicyHeader.Text = Strings.T("Backup Policy", "Backup-Richtlinie");
+        RetentionLabel.Text = Strings.T("Snapshots to keep per game", "Snapshots pro Spiel behalten");
+        PruneModsToggle.Header = Strings.T("Mirror mod deletions", "Gelöschte Mods spiegeln");
+        PruneModsToggle.OnContent = Strings.T("Prune removed mod files from mirror", "Entfernte Mod-Dateien im Spiegel löschen");
+        PruneModsToggle.OffContent = Strings.T("Keep removed mod files in mirror", "Entfernte Mod-Dateien im Spiegel behalten");
+        AutoConnectHeader.Text = Strings.T("Auto-Backup on External Drive Connect", "Auto-Backup beim Anschließen des Laufwerks");
+        AutoConnectToggle.Header = Strings.T("Automatically back up when this external drive is plugged in", "Automatisch sichern, wenn das Laufwerk verbunden wird");
+        CooldownLabel.Text = Strings.T("Cooldown (hours)", "Sperrzeit (Stunden)");
+        TaskSchedulerHeader.Text = Strings.T("Windows Task Scheduler", "Windows-Aufgabenplanung");
+        TaskSchedulerNote.Text = Strings.T(
+            "Runs Nax-GameBackup.exe --backup-all --quiet in the background. Safely skips if the external drive is disconnected.",
+            "Führt Nax-GameBackup.exe --backup-all --quiet im Hintergrund aus. Überspringt sicher, wenn das externe Laufwerk getrennt ist.");
+        ScheduleDailyItem.Content = Strings.T("Daily", "Täglich");
+        ScheduleWeeklyItem.Content = Strings.T("Weekly", "Wöchentlich");
+        ApplyScheduleButton.Content = Strings.T("Enable / Update Schedule", "Zeitplan aktivieren / aktualisieren");
+        RemoveScheduleButton.Content = Strings.T("Disable Schedule", "Zeitplan deaktivieren");
+        RecentHistoryHeader.Text = Strings.T("Recent Backup History", "Letzte Backups");
+        CancelOperationButton.Content = Strings.T("Cancel", "Abbrechen");
+
+        UpdateDriveStatusBadge();
         UpdateScheduleStatusText();
     }
 
@@ -748,9 +824,53 @@ public sealed partial class MainWindow : Window
         _settingsStore.SaveSettings(_settings);
     }
 
+    private void LanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing || LanguageComboBox.SelectedItem is not ComboBoxItem item)
+            return;
+
+        var lang = item.Tag?.ToString() ?? "Auto";
+        lock (_settingsSync)
+        {
+            _settings.Language = lang;
+        }
+        _settingsStore.SaveSettings(_settings);
+        Strings.SetLanguage(lang);
+        ApplyLanguage();
+    }
+
+    private async void UpgradeFromSetupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+            return;
+
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add(".exe");
+        var hwnd = WindowNative.GetWindowHandle(this);
+        InitializeWithWindow.Initialize(picker, hwnd);
+        var file = await picker.PickSingleFileAsync();
+        if (file is null || !File.Exists(file.Path))
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(file.Path, "/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS")
+            {
+                UseShellExecute = true
+            });
+            Close();
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync(
+                Strings.T("Upgrade Error", "Upgrade-Fehler"),
+                ex.Message);
+        }
+    }
+
     private async void ApplyScheduleButton_Click(object sender, RoutedEventArgs e)
     {
-        var freq = (ScheduleFrequencyCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Daily";
+        var freq = ScheduleFrequencyCombo.SelectedIndex == 1 ? "Weekly" : "Daily";
         var time = string.IsNullOrWhiteSpace(ScheduleTimeTextBox.Text) ? "21:00" : ScheduleTimeTextBox.Text.Trim();
         var exePath = Environment.ProcessPath ?? string.Empty;
 

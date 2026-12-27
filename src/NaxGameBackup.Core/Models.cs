@@ -62,6 +62,7 @@ public sealed class AppSettings
     public bool ScheduledBackupEnabled { get; set; }
     public string ScheduledBackupFrequency { get; set; } = "Daily";
     public string ScheduledBackupTime { get; set; } = "21:00";
+    public string Language { get; set; } = "Auto";
     public DateTimeOffset? LastAutoBackupUtc { get; set; }
     public List<GameProfile> Games { get; set; } = [];
 }

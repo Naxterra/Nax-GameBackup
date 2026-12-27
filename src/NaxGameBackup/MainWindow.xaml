@@ -29,7 +29,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Orientation="Vertical" Spacing="2">
                         <TextBlock Text="Nax-GameBackup" Style="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock Text="Versioned snapshots for saves &amp; settings, incremental mirror for mods" Style="{StaticResource MutedTextStyle}" />
+                        <TextBlock x:Name="SubtitleText" Text="Versioned snapshots for saves &amp; settings, incremental mirror for mods" Style="{StaticResource MutedTextStyle}" />
                     </StackPanel>
                     <Border Grid.Column="1" VerticalAlignment="Center" Padding="10,6" CornerRadius="6"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -64,7 +64,7 @@
         <!-- Main Tabbed Content -->
         <Pivot x:Name="MainPivot" Grid.Row="1" Margin="12,4,12,0" SelectionChanged="MainPivot_SelectionChanged">
             <!-- Tab 1: Games & Backup -->
-            <PivotItem Header="Games &amp; Backup">
+            <PivotItem x:Name="GamesTab" Header="Games &amp; Backup">
                 <Grid Margin="8,12,8,8" RowSpacing="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -93,7 +93,7 @@
                     </Grid>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                        <TextBlock Text="Include in backup:" VerticalAlignment="Center" Style="{StaticResource MutedTextStyle}" />
+                        <TextBlock x:Name="IncludeInBackupLabel" Text="Include in backup:" VerticalAlignment="Center" Style="{StaticResource MutedTextStyle}" />
                         <CheckBox x:Name="IncludeSavesCheckBox" Content="Saves" IsChecked="True" MinWidth="0"
                                   Checked="BackupScope_Changed" Unchecked="BackupScope_Changed" />
                         <CheckBox x:Name="IncludeSettingsCheckBox" Content="Game &amp; User Settings" IsChecked="True" MinWidth="0"
@@ -151,7 +151,7 @@
             </PivotItem>
 
             <!-- Tab 2: Restore -->
-            <PivotItem Header="Restore">
+            <PivotItem x:Name="RestoreTab" Header="Restore">
                 <Grid Margin="8,12,8,8" RowSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -189,19 +189,19 @@
                                            Style="{StaticResource SubtitleTextBlockStyle}" />
 
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="Snapshot (Saves &amp; Settings)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="SnapshotHeaderText" Text="Snapshot (Saves &amp; Settings)" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <ComboBox x:Name="SnapshotComboBox" HorizontalAlignment="Stretch"
                                               PlaceholderText="No snapshots found" />
                                 </StackPanel>
 
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="What to restore" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="WhatToRestoreHeaderText" Text="What to restore" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <CheckBox x:Name="RestoreSavesCheckBox" Content="Restore Saves" IsChecked="True" />
                                     <CheckBox x:Name="RestoreSettingsCheckBox" Content="Restore Game &amp; User Settings" IsChecked="True" />
                                     <CheckBox x:Name="RestoreModsCheckBox" Content="Restore Mods (from incremental mirror)" IsChecked="False" />
                                 </StackPanel>
 
-                                <TextBlock Text="Safety: Before overwriting any local saves or settings, Nax-GameBackup automatically saves a pre-restore copy under %LOCALAPPDATA%\Nax-GameBackup\PreRestore."
+                                <TextBlock x:Name="RestoreSafetyNoteText" Text="Safety: Before overwriting any local saves or settings, Nax-GameBackup automatically saves a pre-restore copy under %LOCALAPPDATA%\Nax-GameBackup\PreRestore."
                                            Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">
@@ -218,16 +218,36 @@
             </PivotItem>
 
             <!-- Tab 3: Automation & History -->
-            <PivotItem Header="Automation &amp; History">
+            <PivotItem x:Name="AutomationTab" Header="Automation &amp; History">
                 <ScrollViewer Margin="8,12,8,8">
                     <StackPanel Spacing="16" Padding="0,0,8,16">
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock Text="Backup Policy" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="AppAndUpdatesHeader" Text="App, Language &amp; Upgrade" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="LanguageLabel" Text="Language / Sprache" />
+                                        <ComboBox x:Name="LanguageComboBox" Width="180" SelectionChanged="LanguageComboBox_SelectionChanged">
+                                            <ComboBoxItem Tag="Auto" Content="System (Auto)" />
+                                            <ComboBoxItem Tag="de" Content="Deutsch" />
+                                            <ComboBoxItem Tag="en" Content="English" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" VerticalAlignment="Bottom">
+                                        <TextBlock x:Name="AppVersionText" Text="Version 0.1.0" Style="{StaticResource MutedTextStyle}" />
+                                        <Button x:Name="UpgradeFromSetupButton" Content="Upgrade from Setup File..." Click="UpgradeFromSetupButton_Click" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock x:Name="BackupPolicyHeader" Text="Backup Policy" Style="{StaticResource SubtitleTextBlockStyle}" />
 
                                 <StackPanel Orientation="Horizontal" Spacing="16">
                                     <StackPanel Spacing="4">
-                                        <TextBlock Text="Snapshots to keep per game" />
+                                        <TextBlock x:Name="RetentionLabel" Text="Snapshots to keep per game" />
                                         <NumberBox x:Name="RetentionNumberBox" Minimum="1" Maximum="100" Value="10"
                                                    SpinButtonPlacementMode="Inline" Width="150"
                                                    ValueChanged="PolicySettings_Changed" />
@@ -242,12 +262,12 @@
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock Text="Auto-Backup on External Drive Connect" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="AutoConnectHeader" Text="Auto-Backup on External Drive Connect" Style="{StaticResource SubtitleTextBlockStyle}" />
                                 <StackPanel Orientation="Horizontal" Spacing="16">
                                     <ToggleSwitch x:Name="AutoConnectToggle" Header="Automatically back up when this external drive is plugged in"
                                                   Toggled="PolicySettings_Changed" />
                                     <StackPanel Spacing="4">
-                                        <TextBlock Text="Cooldown (hours)" />
+                                        <TextBlock x:Name="CooldownLabel" Text="Cooldown (hours)" />
                                         <NumberBox x:Name="CooldownNumberBox" Minimum="1" Maximum="168" Value="6"
                                                    SpinButtonPlacementMode="Inline" Width="140"
                                                    ValueChanged="PolicySettings_Changed" />
@@ -258,13 +278,13 @@
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock Text="Windows Task Scheduler" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="Runs Nax-GameBackup.exe --backup-all --quiet in the background. Safely skips if the external drive is disconnected."
+                                <TextBlock x:Name="TaskSchedulerHeader" Text="Windows Task Scheduler" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="TaskSchedulerNote" Text="Runs Nax-GameBackup.exe --backup-all --quiet in the background. Safely skips if the external drive is disconnected."
                                            Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                     <ComboBox x:Name="ScheduleFrequencyCombo" Width="140" SelectedIndex="0">
-                                        <ComboBoxItem Content="Daily" />
-                                        <ComboBoxItem Content="Weekly" />
+                                        <ComboBoxItem x:Name="ScheduleDailyItem" Content="Daily" />
+                                        <ComboBoxItem x:Name="ScheduleWeeklyItem" Content="Weekly" />
                                     </ComboBox>
                                     <TextBox x:Name="ScheduleTimeTextBox" Width="100" PlaceholderText="21:00" Text="21:00" />
                                     <Button x:Name="ApplyScheduleButton" Content="Enable / Update Schedule"
@@ -277,7 +297,7 @@
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="Recent Backup History" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock x:Name="RecentHistoryHeader" Text="Recent Backup History" Style="{StaticResource SubtitleTextBlockStyle}" />
                                 <ListView x:Name="HistoryListView" SelectionMode="None" MaxHeight="260">
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="local:HistoryDisplayItem">

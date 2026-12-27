@@ -9,6 +9,12 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Any(a => string.Equals(a, "--uninstall-cleanup", StringComparison.OrdinalIgnoreCase)))
+        {
+            TaskSchedulerService.RemoveSchedule();
+            return 0;
+        }
+
         if (args.Any(a => string.Equals(a, "--scan-only", StringComparison.OrdinalIgnoreCase)))
         {
             var store = new SettingsStore();
@@ -23,6 +29,7 @@ public static class Program
             return RunHeadlessBackupAsync().GetAwaiter().GetResult();
         }
 
+        using var appMutex = new Mutex(false, "Nax-GameBackup-AppMutex");
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(p =>
         {
