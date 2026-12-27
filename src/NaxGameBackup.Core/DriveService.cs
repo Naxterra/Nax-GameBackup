@@ -78,6 +78,9 @@ public static partial class DriveService
 
         if (!string.IsNullOrEmpty(configuredDrive))
         {
+            if (configuredDrive.StartsWith(@"\\", StringComparison.Ordinal))
+                return Directory.Exists(configuredDrive) ? configuredRoot : null;
+
             try
             {
                 var driveInfo = new DriveInfo(configuredDrive);
@@ -98,16 +101,18 @@ public static partial class DriveService
         availableBytes = 0;
         try
         {
-            var root = Path.GetPathRoot(PathSafety.NormalizePath(path));
+            var normalized = PathSafety.NormalizePath(path);
+            var root = Path.GetPathRoot(normalized);
             if (string.IsNullOrEmpty(root))
                 return false;
 
-            var drive = new DriveInfo(root);
-            if (!drive.IsReady)
-                return false;
+            if (GetDiskFreeSpaceExW(root, out var freeBytesAvailable, out _, out _))
+            {
+                availableBytes = (long)Math.Min(freeBytesAvailable, (ulong)long.MaxValue);
+                return true;
+            }
 
-            availableBytes = drive.AvailableFreeSpace;
-            return true;
+            return false;
         }
         catch
         {
@@ -134,11 +139,18 @@ public static partial class DriveService
                 fileSystemName,
                 (uint)fileSystemName.Capacity))
         {
-            return serialNumber.ToString("X8");
+            return serialNumber == 0 ? string.Empty : serialNumber.ToString("X8");
         }
 
         return string.Empty;
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetDiskFreeSpaceExW(
+        string lpDirectoryName,
+        out ulong lpFreeBytesAvailableToCaller,
+        out ulong lpTotalNumberOfBytes,
+        out ulong lpTotalNumberOfFreeBytes);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetVolumeInformationW(

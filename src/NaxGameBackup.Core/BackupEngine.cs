@@ -53,28 +53,37 @@ public sealed class BackupEngine
                 break;
             }
 
-            var result = await BackupSingleGameAsync(
-                game,
-                backupRoot,
-                Math.Max(1, settings.MaxSnapshotsPerGame),
-                settings.PruneDeletedModFiles,
-                forceSnapshot,
-                (action, file, bytesDelta, filesDelta) =>
-                {
-                    totalBytesCopied += bytesDelta;
-                    totalFilesCopied += filesDelta;
-                    progress?.Report(new BackupProgress
+            GameBackupResult result;
+            try
+            {
+                result = await BackupSingleGameAsync(
+                    game,
+                    backupRoot,
+                    Math.Max(1, settings.MaxSnapshotsPerGame),
+                    settings.PruneDeletedModFiles,
+                    forceSnapshot,
+                    (action, file, bytesDelta, filesDelta) =>
                     {
-                        CurrentGame = game.Name,
-                        CurrentAction = action,
-                        CurrentFile = file,
-                        CompletedGames = completedGames,
-                        TotalGames = enabledGames.Count,
-                        BytesCopied = totalBytesCopied,
-                        FilesCopied = totalFilesCopied
-                    });
-                },
-                cancellationToken).ConfigureAwait(false);
+                        totalBytesCopied += bytesDelta;
+                        totalFilesCopied += filesDelta;
+                        progress?.Report(new BackupProgress
+                        {
+                            CurrentGame = game.Name,
+                            CurrentAction = action,
+                            CurrentFile = file,
+                            CompletedGames = completedGames,
+                            TotalGames = enabledGames.Count,
+                            BytesCopied = totalBytesCopied,
+                            FilesCopied = totalFilesCopied
+                        });
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                summary.Cancelled = true;
+                break;
+            }
 
             summary.Results.Add(result);
             if (result.Succeeded)
@@ -156,6 +165,9 @@ public sealed class BackupEngine
                     result,
                     report,
                     cancellationToken).ConfigureAwait(false);
+
+                // Persist game-manifest.json right after snapshots commit so a later mod error never hides them
+                WriteGameManifest(game, safeFolderName, gameBackupRoot, activeTargets);
             }
 
             // 2. Incremental folder mirror for Mods
@@ -170,19 +182,8 @@ public sealed class BackupEngine
                     cancellationToken).ConfigureAwait(false);
             }
 
-            // 3. Write game-manifest.json atomically
-            var manifest = new GameBackupManifest
-            {
-                GameId = game.Id,
-                GameName = game.Name,
-                Launcher = game.Launcher,
-                SafeFolderName = safeFolderName,
-                UpdatedUtc = DateTimeOffset.UtcNow,
-                Targets = activeTargets.Select(ToManifestEntry).ToList()
-            };
-
-            var manifestPath = PathSafety.EnsurePathWithinRoot(Path.Combine(gameBackupRoot, "game-manifest.json"), gameBackupRoot);
-            SettingsStore.WriteAtomic(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions));
+            // 3. Write final game-manifest.json atomically
+            WriteGameManifest(game, safeFolderName, gameBackupRoot, activeTargets);
 
             result.Succeeded = true;
         }
@@ -651,6 +652,26 @@ public sealed class BackupEngine
         }
 
         return results;
+    }
+
+    private static void WriteGameManifest(
+        GameProfile game,
+        string safeFolderName,
+        string gameBackupRoot,
+        List<BackupTarget> activeTargets)
+    {
+        var manifest = new GameBackupManifest
+        {
+            GameId = game.Id,
+            GameName = game.Name,
+            Launcher = game.Launcher,
+            SafeFolderName = safeFolderName,
+            UpdatedUtc = DateTimeOffset.UtcNow,
+            Targets = activeTargets.Select(ToManifestEntry).ToList()
+        };
+
+        var manifestPath = PathSafety.EnsurePathWithinRoot(Path.Combine(gameBackupRoot, "game-manifest.json"), gameBackupRoot);
+        SettingsStore.WriteAtomic(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions));
     }
 
     private static TargetManifestEntry ToManifestEntry(BackupTarget target) => new()

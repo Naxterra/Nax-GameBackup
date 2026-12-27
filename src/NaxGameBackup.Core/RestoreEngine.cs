@@ -83,13 +83,11 @@ public sealed class RestoreEngine
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nax-GameBackup", "PreRestore")
                 : PathSafety.NormalizePath(request.PreRestoreRootOverride);
 
-            var preRestoreStamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd_HH-mm-ss");
+            var preRestoreStamp = $"{DateTimeOffset.UtcNow:yyyy-MM-dd_HH-mm-ss_fff}_{Guid.NewGuid().ToString("N")[..6]}";
             var safeGameName = PathSafety.SanitizeFolderName(request.Game.GameName);
             var preRestoreGameDir = PathSafety.EnsurePathWithinRoot(
                 Path.Combine(preRestoreBase, safeGameName, preRestoreStamp),
                 preRestoreBase);
-
-            bool createdPreRestore = false;
 
             // 1. Restore Saves & Settings from selected snapshot
             if ((request.RestoreSaves || request.RestoreSettings) && request.Snapshot is not null)
@@ -128,7 +126,7 @@ public sealed class RestoreEngine
                             result.Warnings,
                             cancellationToken).ConfigureAwait(false);
 
-                        createdPreRestore = true;
+                        result.PreRestoreBackupPath = preRestoreGameDir;
                     }
 
                     Directory.CreateDirectory(destinationDir);
@@ -197,9 +195,6 @@ public sealed class RestoreEngine
                 }
             }
 
-            if (createdPreRestore)
-                result.PreRestoreBackupPath = preRestoreGameDir;
-
             result.Succeeded = true;
         }
         catch (OperationCanceledException)
@@ -218,14 +213,14 @@ public sealed class RestoreEngine
 
     private static string ResolveRestoreDestination(TargetManifestEntry target)
     {
-        if (!string.IsNullOrWhiteSpace(target.PortablePath))
-        {
-            var expanded = PathSafety.ExpandPortableTokenPath(target.PortablePath);
-            if (!string.IsNullOrWhiteSpace(expanded))
-                return PathSafety.NormalizePath(expanded);
-        }
+        var raw = !string.IsNullOrWhiteSpace(target.PortablePath)
+            ? PathSafety.ExpandPortableTokenPath(target.PortablePath)
+            : target.OriginalPath;
 
-        return PathSafety.NormalizePath(target.OriginalPath);
+        if (string.IsNullOrWhiteSpace(raw) || raw.Contains('%') || !Path.IsPathRooted(raw))
+            throw new InvalidOperationException($"Invalid or unexpanded restore destination path: '{raw}'.");
+
+        return PathSafety.NormalizePath(raw);
     }
 
     private static async Task CopyDirectoryFilesAsync(

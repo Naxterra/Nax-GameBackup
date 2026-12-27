@@ -27,9 +27,11 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<HistoryDisplayItem> _historyItems = [];
     private List<ExternalDriveInfo> _availableDrives = [];
 
+    private readonly object _settingsSync = new();
     private CancellationTokenSource? _activeOperationCts;
     private bool _isBusy;
     private bool _isInitializing = true;
+    private bool _isUpdatingDriveUi;
 
     public MainWindow()
     {
@@ -49,7 +51,7 @@ public sealed partial class MainWindow : Window
 
         if (_settings.Games.Count == 0)
         {
-            ScanAndMergeGames(showStatus: true);
+            _ = ScanAndMergeGamesAsync(showStatus: true);
         }
         else
         {
@@ -58,11 +60,27 @@ public sealed partial class MainWindow : Window
 
         _isInitializing = false;
 
-        _driveMonitor = new DriveMonitorService(() => _settings);
+        _driveMonitor = new DriveMonitorService(GetSettingsSnapshotForMonitor);
         _driveMonitor.ExternalDriveConnected += DriveMonitor_ExternalDriveConnected;
         _driveMonitor.Start();
 
         Closed += (_, _) => _driveMonitor.Dispose();
+    }
+
+    private AppSettings GetSettingsSnapshotForMonitor()
+    {
+        lock (_settingsSync)
+        {
+            return new AppSettings
+            {
+                BackupRootPath = _settings.BackupRootPath,
+                TargetDriveVolumeSerial = _settings.TargetDriveVolumeSerial,
+                TargetDriveLabel = _settings.TargetDriveLabel,
+                AutoBackupOnDriveConnect = _settings.AutoBackupOnDriveConnect,
+                AutoBackupCooldownHours = _settings.AutoBackupCooldownHours,
+                LastAutoBackupUtc = _settings.LastAutoBackupUtc
+            };
+        }
     }
 
     private void ConfigureWindowChrome()
@@ -83,34 +101,42 @@ public sealed partial class MainWindow : Window
 
     private void LoadDrives()
     {
-        _availableDrives = DriveService.GetAvailableDrives();
-        DriveComboBox.ItemsSource = _availableDrives;
+        _isUpdatingDriveUi = true;
+        try
+        {
+            _availableDrives = DriveService.GetAvailableDrives();
+            DriveComboBox.ItemsSource = _availableDrives;
 
-        var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
-        if (!string.IsNullOrWhiteSpace(resolvedRoot))
-        {
-            BackupRootTextBox.Text = resolvedRoot;
-            var rootLetter = Path.GetPathRoot(resolvedRoot);
-            var matched = _availableDrives.FirstOrDefault(d =>
-                string.Equals(d.RootPath, rootLetter, StringComparison.OrdinalIgnoreCase));
-            if (matched is not null)
-                DriveComboBox.SelectedItem = matched;
-        }
-        else if (!string.IsNullOrWhiteSpace(_settings.BackupRootPath))
-        {
-            BackupRootTextBox.Text = _settings.BackupRootPath;
-        }
-        else
-        {
-            var preferred = _availableDrives.FirstOrDefault(d => d.IsRemovableOrExternal) ?? _availableDrives.FirstOrDefault();
-            if (preferred is not null)
+            var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
+            if (!string.IsNullOrWhiteSpace(resolvedRoot))
             {
-                DriveComboBox.SelectedItem = preferred;
-                SetBackupRoot(Path.Combine(preferred.RootPath, "Nax-GameBackups"), preferred);
+                BackupRootTextBox.Text = resolvedRoot;
+                var rootLetter = Path.GetPathRoot(resolvedRoot);
+                var matched = _availableDrives.FirstOrDefault(d =>
+                    string.Equals(d.RootPath, rootLetter, StringComparison.OrdinalIgnoreCase));
+                DriveComboBox.SelectedItem = matched;
             }
-        }
+            else if (!string.IsNullOrWhiteSpace(_settings.BackupRootPath))
+            {
+                BackupRootTextBox.Text = _settings.BackupRootPath;
+                DriveComboBox.SelectedItem = null;
+            }
+            else
+            {
+                var preferred = _availableDrives.FirstOrDefault(d => d.IsRemovableOrExternal);
+                if (preferred is not null)
+                {
+                    DriveComboBox.SelectedItem = preferred;
+                    SetBackupRoot(Path.Combine(preferred.RootPath, "Nax-GameBackups"), preferred);
+                }
+            }
 
-        UpdateDriveStatusBadge();
+            UpdateDriveStatusBadge();
+        }
+        finally
+        {
+            _isUpdatingDriveUi = false;
+        }
     }
 
     private void ApplySettingsToUi()
@@ -147,15 +173,43 @@ public sealed partial class MainWindow : Window
 
     private void SetBackupRoot(string folderPath, ExternalDriveInfo? matchedDrive = null)
     {
-        var normalized = PathSafety.NormalizePath(folderPath);
-        _settings.BackupRootPath = normalized;
+        if (string.IsNullOrWhiteSpace(folderPath) || !Path.IsPathRooted(folderPath.Trim()))
+        {
+            StatusTextBlock.Text = "Backup folder must be a full rooted path (for example G:\\Nax-GameBackups).";
+            BackupRootTextBox.Text = _settings.BackupRootPath;
+            return;
+        }
+
+        string normalized;
+        try
+        {
+            normalized = PathSafety.NormalizePath(folderPath);
+        }
+        catch (Exception ex)
+        {
+            StatusTextBlock.Text = $"Invalid backup folder path: {ex.Message}";
+            BackupRootTextBox.Text = _settings.BackupRootPath;
+            return;
+        }
 
         var driveRoot = Path.GetPathRoot(normalized);
-        matchedDrive ??= _availableDrives.FirstOrDefault(d =>
-            string.Equals(d.RootPath, driveRoot, StringComparison.OrdinalIgnoreCase));
+        if (matchedDrive is null && !string.IsNullOrWhiteSpace(driveRoot))
+        {
+            _availableDrives = DriveService.GetAvailableDrives();
+            matchedDrive = _availableDrives.FirstOrDefault(d =>
+                string.Equals(d.RootPath, driveRoot, StringComparison.OrdinalIgnoreCase));
+        }
 
-        _settings.TargetDriveVolumeSerial = matchedDrive?.VolumeSerial;
-        _settings.TargetDriveLabel = matchedDrive?.VolumeLabel;
+        var serial = matchedDrive?.VolumeSerial;
+        if (string.IsNullOrWhiteSpace(serial) && !string.IsNullOrWhiteSpace(driveRoot))
+            serial = DriveService.GetVolumeSerialNumber(driveRoot);
+
+        lock (_settingsSync)
+        {
+            _settings.BackupRootPath = normalized;
+            _settings.TargetDriveVolumeSerial = string.IsNullOrWhiteSpace(serial) ? null : serial;
+            _settings.TargetDriveLabel = matchedDrive?.VolumeLabel;
+        }
 
         BackupRootTextBox.Text = normalized;
         _settingsStore.SaveSettings(_settings);
@@ -186,14 +240,33 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ScanAndMergeGames(bool showStatus)
+    private async Task ScanAndMergeGamesAsync(bool showStatus)
     {
-        _settings.Games = _discoveryService.DiscoverGames(_settings.Games);
-        _settingsStore.SaveSettings(_settings);
-        RebuildGameRows();
+        if (_isBusy)
+            return;
 
-        if (showStatus)
-            StatusTextBlock.Text = $"Discovered {_settings.Games.Count} games with saves, settings, or mods.";
+        SetBusy(true, "Scanning installed games and save folders...");
+        OperationProgressBar.IsIndeterminate = true;
+        try
+        {
+            var existingSnapshot = _settings.Games.ToList();
+            var discovered = await Task.Run(() => _discoveryService.DiscoverGames(existingSnapshot));
+            _settings.Games = discovered;
+            _settingsStore.SaveSettings(_settings);
+            RebuildGameRows();
+
+            SetBusy(false, showStatus
+                ? $"Discovered {_settings.Games.Count} games with saves, settings, or mods."
+                : "Ready.");
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, $"Scan failed: {ex.Message}");
+        }
+        finally
+        {
+            OperationProgressBar.IsIndeterminate = false;
+        }
     }
 
     private void LoadHistory()
@@ -203,7 +276,7 @@ public sealed partial class MainWindow : Window
             _historyItems.Add(new HistoryDisplayItem(entry));
     }
 
-    private void RefreshBackedUpGames()
+    private async Task RefreshBackedUpGamesAsync()
     {
         _backedUpGames.Clear();
         var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
@@ -217,7 +290,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var backups = _restoreEngine.DiscoverBackups(resolvedRoot);
+        RestoreDriveInfoText.Text = $"Scanning {resolvedRoot}...";
+        var backups = await Task.Run(() => _restoreEngine.DiscoverBackups(resolvedRoot));
         foreach (var item in backups)
             _backedUpGames.Add(item);
 
@@ -269,6 +343,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        using var runLock = SettingsStore.TryAcquireBackupRunLock(TimeSpan.Zero);
+        if (runLock is null)
+        {
+            await ShowMessageAsync("Backup Already Running", "Another Nax-GameBackup run (such as a scheduled task) is currently in progress.");
+            return;
+        }
+
         _activeOperationCts = new CancellationTokenSource();
         SetBusy(true, $"Starting backup for {games.Count} game(s)...");
         OperationProgressBar.IsIndeterminate = false;
@@ -276,21 +357,27 @@ public sealed partial class MainWindow : Window
         var progress = new Progress<BackupProgress>(p =>
         {
             OperationProgressBar.Value = p.PercentComplete;
-            StatusTextBlock.Text = $"{p.CurrentGame} — {p.CurrentAction}: {p.CurrentFile} ({p.FilesCopied} files, {ExternalDriveInfo.FormatBytes(p.BytesCopied)})";
+            StatusTextBlock.Text = $"{p.CurrentGame} - {p.CurrentAction}: {p.CurrentFile} ({p.FilesCopied} files, {ExternalDriveInfo.FormatBytes(p.BytesCopied)})";
         });
 
         try
         {
-            var summary = await _backupEngine.RunBackupAsync(
+            var ct = _activeOperationCts.Token;
+            var summary = await Task.Run(() => _backupEngine.RunBackupAsync(
                 _settings,
                 games,
                 resolvedRoot,
                 forceSnapshot,
                 progress,
-                _activeOperationCts.Token);
+                ct), ct);
 
             if (trigger == "Auto-Connect")
-                _settings.LastAutoBackupUtc = DateTimeOffset.UtcNow;
+            {
+                lock (_settingsSync)
+                {
+                    _settings.LastAutoBackupUtc = DateTimeOffset.UtcNow;
+                }
+            }
 
             _settingsStore.SaveSettings(_settings);
             foreach (var row in _allGames)
@@ -350,7 +437,7 @@ public sealed partial class MainWindow : Window
 
     private void DriveComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isInitializing || DriveComboBox.SelectedItem is not ExternalDriveInfo drive)
+        if (_isInitializing || _isUpdatingDriveUi || DriveComboBox.SelectedItem is not ExternalDriveInfo drive)
             return;
 
         SetBackupRoot(Path.Combine(drive.RootPath, "Nax-GameBackups"), drive);
@@ -380,7 +467,7 @@ public sealed partial class MainWindow : Window
     private void MainPivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (MainPivot.SelectedIndex == 1)
-            RefreshBackedUpGames();
+            _ = RefreshBackedUpGamesAsync();
         else if (MainPivot.SelectedIndex == 2)
         {
             LoadHistory();
@@ -390,7 +477,7 @@ public sealed partial class MainWindow : Window
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyGameFilter();
 
-    private void ScanGamesButton_Click(object sender, RoutedEventArgs e) => ScanAndMergeGames(showStatus: true);
+    private async void ScanGamesButton_Click(object sender, RoutedEventArgs e) => await ScanAndMergeGamesAsync(showStatus: true);
 
     private void GameCheckBox_Changed(object sender, RoutedEventArgs e)
     {
@@ -412,6 +499,9 @@ public sealed partial class MainWindow : Window
 
     private async void BackupSingleGameButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy)
+            return;
+
         if (sender is Button { Tag: GameRowItem row })
         {
             var wasEnabled = row.Profile.Enabled;
@@ -430,6 +520,9 @@ public sealed partial class MainWindow : Window
 
     private async void AddGameButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy)
+            return;
+
         var profile = new GameProfile
         {
             Name = string.Empty,
@@ -449,6 +542,9 @@ public sealed partial class MainWindow : Window
 
     private async void EditGameButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy)
+            return;
+
         if (sender is Button { Tag: GameRowItem row })
         {
             if (await ShowEditGameDialogAsync(row.Profile, isNew: false))
@@ -462,6 +558,9 @@ public sealed partial class MainWindow : Window
 
     private void RemoveGameButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusy)
+            return;
+
         if (sender is Button { Tag: GameRowItem row })
         {
             _settings.Games.Remove(row.Profile);
@@ -471,7 +570,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RefreshBackupsButton_Click(object sender, RoutedEventArgs e) => RefreshBackedUpGames();
+    private async void RefreshBackupsButton_Click(object sender, RoutedEventArgs e) => await RefreshBackedUpGamesAsync();
 
     private void RestoreGamesListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -536,14 +635,16 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            var result = await _restoreEngine.RestoreAsync(new RestoreRequest
+            var ct = _activeOperationCts.Token;
+            var request = new RestoreRequest
             {
                 Game = game,
                 Snapshot = snapshot,
                 RestoreSaves = restoreSaves,
                 RestoreSettings = restoreSettings,
                 RestoreMods = restoreMods
-            }, progress, _activeOperationCts.Token);
+            };
+            var result = await Task.Run(() => _restoreEngine.RestoreAsync(request, progress, ct), ct);
 
             SetBusy(false, result.Succeeded
                 ? $"Restored {result.FilesRestored} files ({ExternalDriveInfo.FormatBytes(result.BytesRestored)})."
@@ -582,10 +683,16 @@ public sealed partial class MainWindow : Window
         if (_isInitializing)
             return;
 
-        _settings.MaxSnapshotsPerGame = (int)Math.Clamp(RetentionNumberBox.Value, 1, 100);
-        _settings.PruneDeletedModFiles = PruneModsToggle.IsOn;
-        _settings.AutoBackupOnDriveConnect = AutoConnectToggle.IsOn;
-        _settings.AutoBackupCooldownHours = (int)Math.Clamp(CooldownNumberBox.Value, 1, 168);
+        lock (_settingsSync)
+        {
+            if (!double.IsNaN(RetentionNumberBox.Value))
+                _settings.MaxSnapshotsPerGame = (int)Math.Clamp(RetentionNumberBox.Value, 1, 100);
+            _settings.PruneDeletedModFiles = PruneModsToggle.IsOn;
+            _settings.AutoBackupOnDriveConnect = AutoConnectToggle.IsOn;
+            if (!double.IsNaN(CooldownNumberBox.Value))
+                _settings.AutoBackupCooldownHours = (int)Math.Clamp(CooldownNumberBox.Value, 1, 168);
+        }
+
         _settingsStore.SaveSettings(_settings);
     }
 

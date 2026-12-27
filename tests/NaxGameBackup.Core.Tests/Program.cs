@@ -52,7 +52,11 @@ internal static class Program
 
             new("SettingsStoreTests", "settings_and_history_persist_atomically_across_reloads",
                 "SettingsStore saves and reloads settings and backup history entries cleanly without leaving temp files.",
-                SettingsAndHistoryPersistAtomicallyAsync)
+                SettingsAndHistoryPersistAtomicallyAsync),
+
+            new("SettingsStoreTests", "backup_run_lock_prevents_concurrent_runs",
+                "Acquiring the cross-process backup run lock blocks a second concurrent acquisition until the first is released.",
+                BackupRunLockPreventsConcurrentRunsAsync)
         };
 
         int passed = 0;
@@ -485,6 +489,22 @@ internal static class Program
             Assert(Directory.GetFiles(root, "*.tmp").Length == 0, "No temporary files should remain after atomic save.");
         }
         finally { CleanupDir(root); }
+        return Task.CompletedTask;
+    }
+
+    private static Task BackupRunLockPreventsConcurrentRunsAsync()
+    {
+        using var first = SettingsStore.TryAcquireBackupRunLock(TimeSpan.Zero);
+        Assert(first is not null, "First backup run lock acquisition must succeed.");
+
+        // A Mutex is re-entrant on the same thread, so test contention from a separate thread.
+        var secondAcquired = Task.Run(() =>
+        {
+            using var second = SettingsStore.TryAcquireBackupRunLock(TimeSpan.Zero);
+            return second is not null;
+        }).GetAwaiter().GetResult();
+
+        Assert(!secondAcquired, "Second thread must not acquire the backup run lock while held.");
         return Task.CompletedTask;
     }
 }

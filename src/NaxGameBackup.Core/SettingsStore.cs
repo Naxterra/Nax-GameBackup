@@ -21,7 +21,66 @@ public sealed class SettingsStore
             : dataDirectoryOverride;
     }
 
-    public AppSettings LoadSettings()
+    private const string StateMutexName = @"Local\Nax-GameBackup-StateLock";
+    private const string RunMutexName = @"Local\Nax-GameBackup-RunLock";
+
+    public static IDisposable? TryAcquireBackupRunLock(TimeSpan? timeout = null)
+    {
+        var mutex = new Mutex(false, RunMutexName);
+        bool acquired = false;
+        try
+        {
+            acquired = mutex.WaitOne(timeout ?? TimeSpan.Zero);
+        }
+        catch (AbandonedMutexException)
+        {
+            acquired = true;
+        }
+
+        if (!acquired)
+        {
+            mutex.Dispose();
+            return null;
+        }
+
+        return new MutexReleaser(mutex);
+    }
+
+    private static T WithStateLock<T>(Func<T> action)
+    {
+        using var mutex = new Mutex(false, StateMutexName);
+        bool acquired = false;
+        try
+        {
+            try
+            {
+                acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;
+            }
+            return action();
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+        }
+    }
+
+    private sealed class MutexReleaser(Mutex mutex) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { mutex.ReleaseMutex(); } catch { }
+            mutex.Dispose();
+        }
+    }
+
+    public AppSettings LoadSettings() => WithStateLock(() =>
     {
         try
         {
@@ -36,16 +95,17 @@ public sealed class SettingsStore
         {
             return new AppSettings();
         }
-    }
+    });
 
-    public void SaveSettings(AppSettings settings)
+    public void SaveSettings(AppSettings settings) => WithStateLock(() =>
     {
         Directory.CreateDirectory(DataDirectory);
         var json = JsonSerializer.Serialize(settings, JsonOptions);
         WriteAtomic(SettingsFilePath, json);
-    }
+        return true;
+    });
 
-    public List<BackupHistoryEntry> LoadHistory()
+    public List<BackupHistoryEntry> LoadHistory() => WithStateLock(() =>
     {
         try
         {
@@ -59,11 +119,22 @@ public sealed class SettingsStore
         {
             return [];
         }
-    }
+    });
 
-    public void AppendHistory(BackupHistoryEntry entry, int maxEntries = 100)
+    public void AppendHistory(BackupHistoryEntry entry, int maxEntries = 100) => WithStateLock(() =>
     {
-        var history = LoadHistory();
+        List<BackupHistoryEntry> history;
+        try
+        {
+            history = File.Exists(HistoryFilePath)
+                ? JsonSerializer.Deserialize<List<BackupHistoryEntry>>(File.ReadAllText(HistoryFilePath), JsonOptions) ?? []
+                : [];
+        }
+        catch
+        {
+            history = [];
+        }
+
         history.Insert(0, entry);
         if (history.Count > maxEntries)
             history.RemoveRange(maxEntries, history.Count - maxEntries);
@@ -71,7 +142,8 @@ public sealed class SettingsStore
         Directory.CreateDirectory(DataDirectory);
         var json = JsonSerializer.Serialize(history, JsonOptions);
         WriteAtomic(HistoryFilePath, json);
-    }
+        return true;
+    });
 
     internal static void WriteAtomic(string filePath, string content)
     {

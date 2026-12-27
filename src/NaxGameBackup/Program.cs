@@ -28,6 +28,18 @@ public static class Program
     private static async Task<int> RunHeadlessBackupAsync()
     {
         var store = new SettingsStore();
+        using var runLock = SettingsStore.TryAcquireBackupRunLock(TimeSpan.FromSeconds(1));
+        if (runLock is null)
+        {
+            store.AppendHistory(new BackupHistoryEntry
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Trigger = "Scheduled",
+                Summary = "Skipped: another backup is already running."
+            });
+            return 0;
+        }
+
         var settings = store.LoadSettings();
 
         var resolvedRoot = DriveService.ResolveBackupRoot(settings);
