@@ -1,0 +1,780 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using NaxGameBackup.Core;
+using Windows.Graphics;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+
+namespace NaxGameBackup;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly SettingsStore _settingsStore = new();
+    private readonly GameDiscoveryService _discoveryService = new();
+    private readonly BackupEngine _backupEngine = new();
+    private readonly RestoreEngine _restoreEngine = new();
+    private readonly DriveMonitorService _driveMonitor;
+
+    private AppSettings _settings;
+    private readonly ObservableCollection<GameRowItem> _visibleGames = [];
+    private readonly List<GameRowItem> _allGames = [];
+    private readonly ObservableCollection<BackedUpGameInfo> _backedUpGames = [];
+    private readonly ObservableCollection<HistoryDisplayItem> _historyItems = [];
+    private List<ExternalDriveInfo> _availableDrives = [];
+
+    private CancellationTokenSource? _activeOperationCts;
+    private bool _isBusy;
+    private bool _isInitializing = true;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        SystemBackdrop = new MicaBackdrop();
+        ConfigureWindowChrome();
+
+        _settings = _settingsStore.LoadSettings();
+        GamesListView.ItemsSource = _visibleGames;
+        RestoreGamesListView.ItemsSource = _backedUpGames;
+        HistoryListView.ItemsSource = _historyItems;
+
+        LoadDrives();
+        ApplySettingsToUi();
+        LoadHistory();
+
+        if (_settings.Games.Count == 0)
+        {
+            ScanAndMergeGames(showStatus: true);
+        }
+        else
+        {
+            RebuildGameRows();
+        }
+
+        _isInitializing = false;
+
+        _driveMonitor = new DriveMonitorService(() => _settings);
+        _driveMonitor.ExternalDriveConnected += DriveMonitor_ExternalDriveConnected;
+        _driveMonitor.Start();
+
+        Closed += (_, _) => _driveMonitor.Dispose();
+    }
+
+    private void ConfigureWindowChrome()
+    {
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
+        var appWindow = AppWindow.GetFromWindowId(windowId);
+        appWindow.Resize(new SizeInt32(1140, 780));
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var titleBar = appWindow.TitleBar;
+            titleBar.BackgroundColor = Colors.Transparent;
+            titleBar.ButtonBackgroundColor = Colors.Transparent;
+            titleBar.ButtonForegroundColor = Colors.White;
+        }
+    }
+
+    private void LoadDrives()
+    {
+        _availableDrives = DriveService.GetAvailableDrives();
+        DriveComboBox.ItemsSource = _availableDrives;
+
+        var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
+        if (!string.IsNullOrWhiteSpace(resolvedRoot))
+        {
+            BackupRootTextBox.Text = resolvedRoot;
+            var rootLetter = Path.GetPathRoot(resolvedRoot);
+            var matched = _availableDrives.FirstOrDefault(d =>
+                string.Equals(d.RootPath, rootLetter, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+                DriveComboBox.SelectedItem = matched;
+        }
+        else if (!string.IsNullOrWhiteSpace(_settings.BackupRootPath))
+        {
+            BackupRootTextBox.Text = _settings.BackupRootPath;
+        }
+        else
+        {
+            var preferred = _availableDrives.FirstOrDefault(d => d.IsRemovableOrExternal) ?? _availableDrives.FirstOrDefault();
+            if (preferred is not null)
+            {
+                DriveComboBox.SelectedItem = preferred;
+                SetBackupRoot(Path.Combine(preferred.RootPath, "Nax-GameBackups"), preferred);
+            }
+        }
+
+        UpdateDriveStatusBadge();
+    }
+
+    private void ApplySettingsToUi()
+    {
+        RetentionNumberBox.Value = Math.Clamp(_settings.MaxSnapshotsPerGame, 1, 100);
+        PruneModsToggle.IsOn = _settings.PruneDeletedModFiles;
+        AutoConnectToggle.IsOn = _settings.AutoBackupOnDriveConnect;
+        CooldownNumberBox.Value = Math.Clamp(_settings.AutoBackupCooldownHours, 1, 168);
+        ScheduleTimeTextBox.Text = string.IsNullOrWhiteSpace(_settings.ScheduledBackupTime) ? "21:00" : _settings.ScheduledBackupTime;
+        ScheduleFrequencyCombo.SelectedIndex = string.Equals(_settings.ScheduledBackupFrequency, "Weekly", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        UpdateScheduleStatusText();
+    }
+
+    private void UpdateDriveStatusBadge()
+    {
+        var resolved = DriveService.ResolveBackupRoot(_settings);
+        if (string.IsNullOrWhiteSpace(_settings.BackupRootPath))
+        {
+            DriveStatusText.Text = "No backup folder selected";
+            return;
+        }
+
+        if (resolved is null)
+        {
+            DriveStatusText.Text = $"Drive disconnected ({_settings.TargetDriveLabel ?? _settings.BackupRootPath})";
+            return;
+        }
+
+        if (DriveService.TryGetFreeSpace(resolved, out var freeBytes))
+            DriveStatusText.Text = $"Connected: {resolved} ({ExternalDriveInfo.FormatBytes(freeBytes)} free)";
+        else
+            DriveStatusText.Text = $"Connected: {resolved}";
+    }
+
+    private void SetBackupRoot(string folderPath, ExternalDriveInfo? matchedDrive = null)
+    {
+        var normalized = PathSafety.NormalizePath(folderPath);
+        _settings.BackupRootPath = normalized;
+
+        var driveRoot = Path.GetPathRoot(normalized);
+        matchedDrive ??= _availableDrives.FirstOrDefault(d =>
+            string.Equals(d.RootPath, driveRoot, StringComparison.OrdinalIgnoreCase));
+
+        _settings.TargetDriveVolumeSerial = matchedDrive?.VolumeSerial;
+        _settings.TargetDriveLabel = matchedDrive?.VolumeLabel;
+
+        BackupRootTextBox.Text = normalized;
+        _settingsStore.SaveSettings(_settings);
+        UpdateDriveStatusBadge();
+    }
+
+    private void RebuildGameRows()
+    {
+        _allGames.Clear();
+        foreach (var game in _settings.Games.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase))
+            _allGames.Add(new GameRowItem(game));
+
+        ApplyGameFilter();
+    }
+
+    private void ApplyGameFilter()
+    {
+        var query = SearchBox.Text?.Trim() ?? string.Empty;
+        _visibleGames.Clear();
+        foreach (var item in _allGames)
+        {
+            if (string.IsNullOrEmpty(query) ||
+                item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                item.LauncherText.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                _visibleGames.Add(item);
+            }
+        }
+    }
+
+    private void ScanAndMergeGames(bool showStatus)
+    {
+        _settings.Games = _discoveryService.DiscoverGames(_settings.Games);
+        _settingsStore.SaveSettings(_settings);
+        RebuildGameRows();
+
+        if (showStatus)
+            StatusTextBlock.Text = $"Discovered {_settings.Games.Count} games with saves, settings, or mods.";
+    }
+
+    private void LoadHistory()
+    {
+        _historyItems.Clear();
+        foreach (var entry in _settingsStore.LoadHistory())
+            _historyItems.Add(new HistoryDisplayItem(entry));
+    }
+
+    private void RefreshBackedUpGames()
+    {
+        _backedUpGames.Clear();
+        var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
+        if (string.IsNullOrWhiteSpace(resolvedRoot))
+        {
+            RestoreDriveInfoText.Text = "External backup drive is not connected.";
+            SelectedRestoreGameTitle.Text = "Connect your external drive to view backups";
+            SnapshotComboBox.ItemsSource = null;
+            RestoreNowButton.IsEnabled = false;
+            OpenBackupFolderButton.IsEnabled = false;
+            return;
+        }
+
+        var backups = _restoreEngine.DiscoverBackups(resolvedRoot);
+        foreach (var item in backups)
+            _backedUpGames.Add(item);
+
+        RestoreDriveInfoText.Text = backups.Count == 0
+            ? $"No backups found yet under {resolvedRoot}."
+            : $"Found {backups.Count} backed-up games under {resolvedRoot}.";
+    }
+
+    private void UpdateScheduleStatusText()
+    {
+        var installed = TaskSchedulerService.IsScheduledTaskInstalled();
+        ScheduleStatusText.Text = installed
+            ? $"Status: Active ({_settings.ScheduledBackupFrequency} at {_settings.ScheduledBackupTime})"
+            : "Status: Not scheduled";
+    }
+
+    private void SetBusy(bool busy, string? status = null)
+    {
+        _isBusy = busy;
+        ScanGamesButton.IsEnabled = !busy;
+        AddGameButton.IsEnabled = !busy;
+        BackupSelectedButton.IsEnabled = !busy;
+        ForceSnapshotButton.IsEnabled = !busy;
+        RefreshBackupsButton.IsEnabled = !busy;
+        RestoreNowButton.IsEnabled = !busy && RestoreGamesListView.SelectedItem is BackedUpGameInfo;
+        OperationProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        CancelOperationButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (!busy)
+            OperationProgressBar.Value = 0;
+        if (status is not null)
+            StatusTextBlock.Text = status;
+    }
+
+    private async Task ExecuteBackupAsync(IReadOnlyList<GameProfile> games, string trigger, bool forceSnapshot)
+    {
+        if (_isBusy)
+            return;
+
+        if (games.Count == 0)
+        {
+            StatusTextBlock.Text = "No enabled games selected for backup.";
+            return;
+        }
+
+        var resolvedRoot = DriveService.ResolveBackupRoot(_settings);
+        if (string.IsNullOrWhiteSpace(resolvedRoot))
+        {
+            await ShowMessageAsync("External Drive Not Ready", "Connect your configured external drive or select a valid backup folder first.");
+            return;
+        }
+
+        _activeOperationCts = new CancellationTokenSource();
+        SetBusy(true, $"Starting backup for {games.Count} game(s)...");
+        OperationProgressBar.IsIndeterminate = false;
+
+        var progress = new Progress<BackupProgress>(p =>
+        {
+            OperationProgressBar.Value = p.PercentComplete;
+            StatusTextBlock.Text = $"{p.CurrentGame} — {p.CurrentAction}: {p.CurrentFile} ({p.FilesCopied} files, {ExternalDriveInfo.FormatBytes(p.BytesCopied)})";
+        });
+
+        try
+        {
+            var summary = await _backupEngine.RunBackupAsync(
+                _settings,
+                games,
+                resolvedRoot,
+                forceSnapshot,
+                progress,
+                _activeOperationCts.Token);
+
+            if (trigger == "Auto-Connect")
+                _settings.LastAutoBackupUtc = DateTimeOffset.UtcNow;
+
+            _settingsStore.SaveSettings(_settings);
+            foreach (var row in _allGames)
+                row.RefreshDisplay();
+
+            var summaryText = summary.Cancelled
+                ? $"Cancelled after {summary.SucceededCount} game(s), {summary.TotalFilesCopied} files copied."
+                : $"{summary.SucceededCount} succeeded, {summary.FailedCount} failed, {summary.TotalFilesCopied} files ({ExternalDriveInfo.FormatBytes(summary.TotalBytesCopied)}).";
+
+            _settingsStore.AppendHistory(new BackupHistoryEntry
+            {
+                TimestampUtc = summary.FinishedUtc,
+                Trigger = trigger,
+                BackupRootPath = summary.BackupRootPath,
+                GamesSucceeded = summary.SucceededCount,
+                GamesFailed = summary.FailedCount,
+                FilesCopied = summary.TotalFilesCopied,
+                BytesCopied = summary.TotalBytesCopied,
+                Cancelled = summary.Cancelled,
+                Summary = summaryText
+            });
+
+            LoadHistory();
+            UpdateDriveStatusBadge();
+            SetBusy(false, $"Backup finished: {summaryText}");
+
+            if (summary.FailedCount > 0)
+            {
+                var failures = string.Join("\n", summary.Results.Where(r => !r.Succeeded).Select(r => $"- {r.GameName}: {r.ErrorMessage}"));
+                await ShowMessageAsync("Backup Completed with Errors", failures);
+            }
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, $"Backup failed: {ex.Message}");
+            await ShowMessageAsync("Backup Error", ex.Message);
+        }
+        finally
+        {
+            _activeOperationCts?.Dispose();
+            _activeOperationCts = null;
+        }
+    }
+
+    private void DriveMonitor_ExternalDriveConnected(object? sender, string resolvedRoot)
+    {
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            LoadDrives();
+            if (!_isBusy && _settings.AutoBackupOnDriveConnect)
+            {
+                var enabled = _settings.Games.Where(g => g.Enabled).ToList();
+                await ExecuteBackupAsync(enabled, "Auto-Connect", forceSnapshot: false);
+            }
+        });
+    }
+
+    private void DriveComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing || DriveComboBox.SelectedItem is not ExternalDriveInfo drive)
+            return;
+
+        SetBackupRoot(Path.Combine(drive.RootPath, "Nax-GameBackups"), drive);
+    }
+
+    private void BackupRootTextBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing || string.IsNullOrWhiteSpace(BackupRootTextBox.Text))
+            return;
+
+        SetBackupRoot(BackupRootTextBox.Text);
+    }
+
+    private async void BrowseRootButton_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickFolderAsync();
+        if (!string.IsNullOrWhiteSpace(folder))
+            SetBackupRoot(folder);
+    }
+
+    private void RefreshDrivesButton_Click(object sender, RoutedEventArgs e)
+    {
+        LoadDrives();
+        StatusTextBlock.Text = $"Found {_availableDrives.Count} ready drive(s).";
+    }
+
+    private void MainPivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MainPivot.SelectedIndex == 1)
+            RefreshBackedUpGames();
+        else if (MainPivot.SelectedIndex == 2)
+        {
+            LoadHistory();
+            UpdateScheduleStatusText();
+        }
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyGameFilter();
+
+    private void ScanGamesButton_Click(object sender, RoutedEventArgs e) => ScanAndMergeGames(showStatus: true);
+
+    private void GameCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitializing)
+            _settingsStore.SaveSettings(_settings);
+    }
+
+    private async void BackupCheckedButton_Click(object sender, RoutedEventArgs e)
+    {
+        var enabled = _settings.Games.Where(g => g.Enabled).ToList();
+        await ExecuteBackupAsync(enabled, "Manual", forceSnapshot: false);
+    }
+
+    private async void ForceSnapshotButton_Click(object sender, RoutedEventArgs e)
+    {
+        var enabled = _settings.Games.Where(g => g.Enabled).ToList();
+        await ExecuteBackupAsync(enabled, "Manual (Forced)", forceSnapshot: true);
+    }
+
+    private async void BackupSingleGameButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: GameRowItem row })
+        {
+            var wasEnabled = row.Profile.Enabled;
+            row.Profile.Enabled = true;
+            try
+            {
+                await ExecuteBackupAsync(new[] { row.Profile }, "Manual (Single)", forceSnapshot: false);
+            }
+            finally
+            {
+                row.Profile.Enabled = wasEnabled;
+                _settingsStore.SaveSettings(_settings);
+            }
+        }
+    }
+
+    private async void AddGameButton_Click(object sender, RoutedEventArgs e)
+    {
+        var profile = new GameProfile
+        {
+            Name = string.Empty,
+            Launcher = GameLauncher.Custom,
+            IsCustom = true,
+            Enabled = true
+        };
+
+        if (await ShowEditGameDialogAsync(profile, isNew: true))
+        {
+            _settings.Games.Add(profile);
+            _settingsStore.SaveSettings(_settings);
+            RebuildGameRows();
+            StatusTextBlock.Text = $"Added '{profile.Name}'.";
+        }
+    }
+
+    private async void EditGameButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: GameRowItem row })
+        {
+            if (await ShowEditGameDialogAsync(row.Profile, isNew: false))
+            {
+                _settingsStore.SaveSettings(_settings);
+                row.RefreshDisplay();
+                StatusTextBlock.Text = $"Updated '{row.Profile.Name}'.";
+            }
+        }
+    }
+
+    private void RemoveGameButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: GameRowItem row })
+        {
+            _settings.Games.Remove(row.Profile);
+            _settingsStore.SaveSettings(_settings);
+            RebuildGameRows();
+            StatusTextBlock.Text = $"Removed '{row.Profile.Name}' from backup list (existing backups on external drive are kept).";
+        }
+    }
+
+    private void RefreshBackupsButton_Click(object sender, RoutedEventArgs e) => RefreshBackedUpGames();
+
+    private void RestoreGamesListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (RestoreGamesListView.SelectedItem is not BackedUpGameInfo selected)
+        {
+            SelectedRestoreGameTitle.Text = "Select a backed-up game on the left";
+            SnapshotComboBox.ItemsSource = null;
+            RestoreNowButton.IsEnabled = false;
+            OpenBackupFolderButton.IsEnabled = false;
+            return;
+        }
+
+        SelectedRestoreGameTitle.Text = selected.GameName;
+        var items = selected.Snapshots.Select(s => new SnapshotDisplayItem(s)).ToList();
+        SnapshotComboBox.ItemsSource = items;
+        SnapshotComboBox.SelectedIndex = items.Count > 0 ? 0 : -1;
+        RestoreModsCheckBox.IsEnabled = selected.HasModMirror;
+        if (!selected.HasModMirror)
+            RestoreModsCheckBox.IsChecked = false;
+
+        RestoreNowButton.IsEnabled = !_isBusy && (items.Count > 0 || selected.HasModMirror);
+        OpenBackupFolderButton.IsEnabled = Directory.Exists(selected.BackupFolderPath);
+    }
+
+    private async void RestoreNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || RestoreGamesListView.SelectedItem is not BackedUpGameInfo game)
+            return;
+
+        var snapshot = (SnapshotComboBox.SelectedItem as SnapshotDisplayItem)?.Snapshot;
+        var restoreSaves = RestoreSavesCheckBox.IsChecked == true;
+        var restoreSettings = RestoreSettingsCheckBox.IsChecked == true;
+        var restoreMods = RestoreModsCheckBox.IsChecked == true;
+
+        if (!restoreSaves && !restoreSettings && !restoreMods)
+        {
+            await ShowMessageAsync("Nothing Selected", "Select at least one category (Saves, Settings, or Mods) to restore.");
+            return;
+        }
+
+        var confirm = new ContentDialog
+        {
+            Title = $"Restore {game.GameName}?",
+            Content = "Existing local saves and settings will be backed up to %LOCALAPPDATA%\\Nax-GameBackup\\PreRestore before files are restored.",
+            PrimaryButtonText = "Restore",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot
+        };
+
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        _activeOperationCts = new CancellationTokenSource();
+        SetBusy(true, $"Restoring {game.GameName}...");
+        OperationProgressBar.IsIndeterminate = true;
+
+        var progress = new Progress<BackupProgress>(p =>
+        {
+            StatusTextBlock.Text = $"{p.CurrentGame} — {p.CurrentAction}: {p.CurrentFile} ({p.FilesCopied} files)";
+        });
+
+        try
+        {
+            var result = await _restoreEngine.RestoreAsync(new RestoreRequest
+            {
+                Game = game,
+                Snapshot = snapshot,
+                RestoreSaves = restoreSaves,
+                RestoreSettings = restoreSettings,
+                RestoreMods = restoreMods
+            }, progress, _activeOperationCts.Token);
+
+            SetBusy(false, result.Succeeded
+                ? $"Restored {result.FilesRestored} files ({ExternalDriveInfo.FormatBytes(result.BytesRestored)})."
+                : $"Restore failed: {result.ErrorMessage}");
+
+            if (result.Succeeded)
+            {
+                var extra = string.IsNullOrWhiteSpace(result.PreRestoreBackupPath)
+                    ? string.Empty
+                    : $"\n\nPre-restore safety copy saved at:\n{result.PreRestoreBackupPath}";
+                await ShowMessageAsync("Restore Complete", $"Restored {result.FilesRestored} files for {game.GameName}.{extra}");
+            }
+            else
+            {
+                await ShowMessageAsync("Restore Failed", result.ErrorMessage ?? "Unknown error.");
+            }
+        }
+        finally
+        {
+            OperationProgressBar.IsIndeterminate = false;
+            _activeOperationCts?.Dispose();
+            _activeOperationCts = null;
+        }
+    }
+
+    private void OpenBackupFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RestoreGamesListView.SelectedItem is BackedUpGameInfo game && Directory.Exists(game.BackupFolderPath))
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{game.BackupFolderPath}\"") { UseShellExecute = true });
+        }
+    }
+
+    private void PolicySettings_Changed(object sender, object e)
+    {
+        if (_isInitializing)
+            return;
+
+        _settings.MaxSnapshotsPerGame = (int)Math.Clamp(RetentionNumberBox.Value, 1, 100);
+        _settings.PruneDeletedModFiles = PruneModsToggle.IsOn;
+        _settings.AutoBackupOnDriveConnect = AutoConnectToggle.IsOn;
+        _settings.AutoBackupCooldownHours = (int)Math.Clamp(CooldownNumberBox.Value, 1, 168);
+        _settingsStore.SaveSettings(_settings);
+    }
+
+    private async void ApplyScheduleButton_Click(object sender, RoutedEventArgs e)
+    {
+        var freq = (ScheduleFrequencyCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Daily";
+        var time = string.IsNullOrWhiteSpace(ScheduleTimeTextBox.Text) ? "21:00" : ScheduleTimeTextBox.Text.Trim();
+        var exePath = Environment.ProcessPath ?? string.Empty;
+
+        var (ok, message) = TaskSchedulerService.CreateOrUpdateSchedule(exePath, freq, time);
+        if (ok)
+        {
+            _settings.ScheduledBackupEnabled = true;
+            _settings.ScheduledBackupFrequency = freq;
+            _settings.ScheduledBackupTime = time;
+            _settingsStore.SaveSettings(_settings);
+        }
+
+        UpdateScheduleStatusText();
+        StatusTextBlock.Text = message;
+        if (!ok)
+            await ShowMessageAsync("Task Scheduler", message);
+    }
+
+    private async void RemoveScheduleButton_Click(object sender, RoutedEventArgs e)
+    {
+        var (ok, message) = TaskSchedulerService.RemoveSchedule();
+        if (ok)
+        {
+            _settings.ScheduledBackupEnabled = false;
+            _settingsStore.SaveSettings(_settings);
+        }
+
+        UpdateScheduleStatusText();
+        StatusTextBlock.Text = message;
+        if (!ok)
+            await ShowMessageAsync("Task Scheduler", message);
+    }
+
+    private void CancelOperationButton_Click(object sender, RoutedEventArgs e)
+    {
+        _activeOperationCts?.Cancel();
+        StatusTextBlock.Text = "Cancelling...";
+    }
+
+    private async Task<bool> ShowEditGameDialogAsync(GameProfile profile, bool isNew)
+    {
+        var workingTargets = profile.Targets
+            .Select(t => new BackupTarget
+            {
+                Id = t.Id,
+                Category = t.Category,
+                Label = t.Label,
+                Path = t.Path,
+                FilePattern = t.FilePattern,
+                Enabled = t.Enabled,
+                IsAutoDetected = t.IsAutoDetected
+            })
+            .ToList();
+
+        var nameBox = new TextBox { Header = "Game Name", Text = profile.Name, PlaceholderText = "e.g. Cyberpunk 2077" };
+        var targetsPanel = new StackPanel { Spacing = 8 };
+
+        void RenderTargets()
+        {
+            targetsPanel.Children.Clear();
+            foreach (var target in workingTargets)
+            {
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var catCombo = new ComboBox { Width = 110 };
+                catCombo.Items.Add(TargetCategory.Saves);
+                catCombo.Items.Add(TargetCategory.Settings);
+                catCombo.Items.Add(TargetCategory.Mods);
+                catCombo.SelectedItem = target.Category;
+                catCombo.SelectionChanged += (_, _) =>
+                {
+                    if (catCombo.SelectedItem is TargetCategory c) target.Category = c;
+                };
+
+                var pathBox = new TextBox { Text = target.Path, PlaceholderText = "Folder path..." };
+                pathBox.TextChanged += (_, _) => target.Path = pathBox.Text;
+
+                var browseBtn = new Button { Content = "..." };
+                browseBtn.Click += async (_, _) =>
+                {
+                    var picked = await PickFolderAsync();
+                    if (!string.IsNullOrWhiteSpace(picked))
+                    {
+                        target.Path = picked;
+                        pathBox.Text = picked;
+                    }
+                };
+
+                var delBtn = new Button { Content = "X" };
+                delBtn.Click += (_, _) =>
+                {
+                    workingTargets.Remove(target);
+                    RenderTargets();
+                };
+
+                Grid.SetColumn(catCombo, 0);
+                Grid.SetColumn(pathBox, 1);
+                Grid.SetColumn(browseBtn, 2);
+                Grid.SetColumn(delBtn, 3);
+
+                row.Children.Add(catCombo);
+                row.Children.Add(pathBox);
+                row.Children.Add(browseBtn);
+                row.Children.Add(delBtn);
+                targetsPanel.Children.Add(row);
+            }
+        }
+
+        if (workingTargets.Count == 0)
+        {
+            workingTargets.Add(new BackupTarget { Category = TargetCategory.Saves, Label = "Saves", Enabled = true });
+        }
+
+        RenderTargets();
+
+        var addTargetBtn = new Button { Content = "+ Add Folder Target" };
+        addTargetBtn.Click += (_, _) =>
+        {
+            workingTargets.Add(new BackupTarget { Category = TargetCategory.Mods, Label = "Custom Folder", Enabled = true });
+            RenderTargets();
+        };
+
+        var rootPanel = new StackPanel { Spacing = 12, MinWidth = 520 };
+        rootPanel.Children.Add(nameBox);
+        rootPanel.Children.Add(new TextBlock { Text = "Folders (Saves & Settings = versioned snapshots, Mods = incremental mirror)", Style = (Style)Application.Current.Resources["MutedTextStyle"] });
+        rootPanel.Children.Add(new ScrollViewer { MaxHeight = 280, Content = targetsPanel });
+        rootPanel.Children.Add(addTargetBtn);
+
+        var dialog = new ContentDialog
+        {
+            Title = isNew ? "Add Custom Game" : $"Edit {profile.Name}",
+            Content = rootPanel,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return false;
+
+        var trimmedName = nameBox.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedName))
+            return false;
+
+        profile.Name = trimmedName;
+        profile.Targets = workingTargets
+            .Where(t => !string.IsNullOrWhiteSpace(t.Path))
+            .Select(t =>
+            {
+                t.Path = PathSafety.NormalizePath(t.Path);
+                if (string.IsNullOrWhiteSpace(t.Label))
+                    t.Label = t.Category.ToString();
+                return t;
+            })
+            .ToList();
+
+        return true;
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        var hwnd = WindowNative.GetWindowHandle(this);
+        InitializeWithWindow.Initialize(picker, hwnd);
+        var folder = await picker.PickSingleFolderAsync();
+        return folder?.Path;
+    }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+            CloseButtonText = "OK",
+            XamlRoot = Content.XamlRoot
+        };
+        await dialog.ShowAsync();
+    }
+}

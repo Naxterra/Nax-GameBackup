@@ -1,0 +1,490 @@
+using NaxGameBackup.Core;
+
+namespace NaxGameBackup.Core.Tests;
+
+internal static class Program
+{
+    private sealed record TestCase(string Suite, string Name, string Description, Func<Task> Run);
+
+    public static async Task<int> Main()
+    {
+        var tests = new List<TestCase>
+        {
+            new("BackupEngineTests", "backup_creates_versioned_snapshot_for_saves_and_settings_and_leaves_source_untouched",
+                "Backing up saves and settings creates a completed versioned snapshot without modifying source files.",
+                BackupCreatesSnapshotAndLeavesSourceUntouchedAsync),
+
+            new("BackupEngineTests", "backup_skips_new_snapshot_when_saves_unchanged_and_creates_one_on_change",
+                "Running a second backup with unchanged saves skips creating a duplicate snapshot, while editing a save creates a second snapshot.",
+                BackupSkipsUnchangedAndSnapshotsOnChangeAsync),
+
+            new("BackupEngineTests", "backup_prunes_oldest_snapshots_beyond_retention_and_keeps_newest",
+                "When snapshot count exceeds MaxSnapshotsPerGame, oldest snapshots are pruned while the newest completed snapshots remain intact.",
+                BackupPrunesOldestSnapshotsBeyondRetentionAsync),
+
+            new("BackupEngineTests", "backup_mirrors_mods_incrementally_and_prunes_deleted_mod_files",
+                "Mod folders are incrementally mirrored, unchanged files are skipped, and removed mod files are pruned from the mirror without touching source.",
+                BackupMirrorsModsIncrementallyAndPrunesDeletedAsync),
+
+            new("BackupEngineTests", "backup_rejects_overlapping_source_and_destination_paths",
+                "A backup fails safely when the destination backup root overlaps a source folder.",
+                BackupRejectsOverlappingPathsAsync),
+
+            new("BackupEngineTests", "backup_cancellation_leaves_previous_completed_snapshot_intact",
+                "Cancelling a backup mid-run removes staging leftovers and leaves previously completed snapshots untouched.",
+                BackupCancellationLeavesPreviousSnapshotIntactAsync),
+
+            new("RestoreEngineTests", "restore_saves_and_settings_creates_prerestore_safety_copy_before_overwriting",
+                "Restoring saves and settings creates a local pre-restore safety backup before overwriting existing files.",
+                RestoreCreatesPreRestoreSafetyCopyAsync),
+
+            new("RestoreEngineTests", "restore_mods_restores_mirrored_files_to_original_location",
+                "Restoring mods from the incremental mirror copies missing or modified mod files back to the game mod folder.",
+                RestoreModsRestoresMirroredFilesAsync),
+
+            new("PathSafetyTests", "path_safety_blocks_traversal_and_sanitizes_reserved_windows_names",
+                "PathSafety rejects parent directory traversal segments and sanitizes reserved Windows device names.",
+                PathSafetyBlocksTraversalAndSanitizesNamesAsync),
+
+            new("DiscoveryTests", "steam_vdf_and_acf_parsers_extract_libraries_and_game_metadata",
+                "Steam libraryfolders.vdf and appmanifest.acf parsers extract library paths, app IDs, names, and install folders.",
+                SteamParsersExtractMetadataAsync),
+
+            new("SettingsStoreTests", "settings_and_history_persist_atomically_across_reloads",
+                "SettingsStore saves and reloads settings and backup history entries cleanly without leaving temp files.",
+                SettingsAndHistoryPersistAtomicallyAsync)
+        };
+
+        int passed = 0;
+        int failed = 0;
+
+        foreach (var test in tests)
+        {
+            try
+            {
+                await test.Run();
+                Console.WriteLine($"PASS | {test.Suite}::{test.Name} | {test.Description}");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"FAIL | {test.Suite}::{test.Name} | {test.Description} -> {ex.Message}");
+                failed++;
+            }
+        }
+
+        Console.WriteLine($"SUMMARY: {passed} passed, {failed} failed.");
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static string CreateTempDir(string tag)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "NaxGameBackupTests", $"{tag}_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static void CleanupDir(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch { }
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition)
+            throw new Exception(message);
+    }
+
+    private static async Task BackupCreatesSnapshotAndLeavesSourceUntouchedAsync()
+    {
+        var root = CreateTempDir("snap1");
+        try
+        {
+            var savesDir = Path.Combine(root, "src", "saves");
+            var settingsDir = Path.Combine(root, "src", "settings");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(savesDir);
+            Directory.CreateDirectory(settingsDir);
+
+            var saveFile = Path.Combine(savesDir, "slot1.sav");
+            var cfgFile = Path.Combine(settingsDir, "user.ini");
+            await File.WriteAllTextAsync(saveFile, "save-v1");
+            await File.WriteAllTextAsync(cfgFile, "fov=95");
+            var originalTimestamp = File.GetLastWriteTimeUtc(saveFile);
+
+            var game = new GameProfile
+            {
+                Id = "game01",
+                Name = "Test RPG",
+                Launcher = GameLauncher.Steam,
+                Targets =
+                [
+                    new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Label = "Saves", Path = savesDir },
+                    new BackupTarget { Id = "t_cfg", Category = TargetCategory.Settings, Label = "Config", Path = settingsDir }
+                ]
+            };
+
+            var settings = new AppSettings { BackupRootPath = backupRoot, MaxSnapshotsPerGame = 5 };
+            var engine = new BackupEngine();
+            var summary = await engine.RunBackupAsync(settings, [game], backupRoot);
+
+            Assert(summary.SucceededCount == 1 && summary.FailedCount == 0, "Expected 1 succeeded game.");
+            Assert(summary.Results[0].SnapshotCreated, "Expected snapshot to be created.");
+            Assert(await File.ReadAllTextAsync(saveFile) == "save-v1", "Source save file must remain unchanged.");
+            Assert(File.GetLastWriteTimeUtc(saveFile) == originalTimestamp, "Source save timestamp must remain unchanged.");
+
+            var discovered = new RestoreEngine().DiscoverBackups(backupRoot);
+            Assert(discovered.Count == 1, "Expected 1 backed-up game on external drive.");
+            Assert(discovered[0].Snapshots.Count == 1, "Expected 1 completed snapshot.");
+            Assert(discovered[0].Snapshots[0].FileCount == 2, "Expected 2 files in snapshot.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task BackupSkipsUnchangedAndSnapshotsOnChangeAsync()
+    {
+        var root = CreateTempDir("dedup");
+        try
+        {
+            var savesDir = Path.Combine(root, "src", "saves");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(savesDir);
+            var saveFile = Path.Combine(savesDir, "autosave.sav");
+            await File.WriteAllTextAsync(saveFile, "state-1");
+
+            var game = new GameProfile
+            {
+                Id = "game02",
+                Name = "Dedup Game",
+                Targets = [new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Path = savesDir }]
+            };
+            var settings = new AppSettings { BackupRootPath = backupRoot, MaxSnapshotsPerGame = 5 };
+            var engine = new BackupEngine();
+
+            var run1 = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(run1.Results[0].SnapshotCreated, "First backup must create a snapshot.");
+
+            var run2 = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(!run2.Results[0].SnapshotCreated, "Second backup with unchanged files should skip creating a duplicate snapshot.");
+
+            await Task.Delay(50);
+            await File.WriteAllTextAsync(saveFile, "state-2-longer-content");
+            File.SetLastWriteTimeUtc(saveFile, DateTime.UtcNow.AddSeconds(5));
+
+            var run3 = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(run3.Results[0].SnapshotCreated, "Third backup after modification must create a new snapshot.");
+
+            var backups = new RestoreEngine().DiscoverBackups(backupRoot);
+            Assert(backups[0].Snapshots.Count == 2, $"Expected 2 snapshots, found {backups[0].Snapshots.Count}.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task BackupPrunesOldestSnapshotsBeyondRetentionAsync()
+    {
+        var root = CreateTempDir("prune");
+        try
+        {
+            var savesDir = Path.Combine(root, "src", "saves");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(savesDir);
+            var saveFile = Path.Combine(savesDir, "progress.sav");
+
+            var game = new GameProfile
+            {
+                Id = "game03",
+                Name = "Retention Game",
+                Targets = [new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Path = savesDir }]
+            };
+            var settings = new AppSettings { BackupRootPath = backupRoot, MaxSnapshotsPerGame = 2 };
+            var engine = new BackupEngine();
+
+            for (int i = 1; i <= 4; i++)
+            {
+                await File.WriteAllTextAsync(saveFile, $"version-{i}-" + new string('x', i * 10));
+                File.SetLastWriteTimeUtc(saveFile, DateTime.UtcNow.AddSeconds(i * 10));
+                await engine.RunBackupAsync(settings, [game], backupRoot, forceSnapshot: true);
+                await Task.Delay(25);
+            }
+
+            var backups = new RestoreEngine().DiscoverBackups(backupRoot);
+            Assert(backups[0].Snapshots.Count == 2, $"Expected retention to keep 2 snapshots, found {backups[0].Snapshots.Count}.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task BackupMirrorsModsIncrementallyAndPrunesDeletedAsync()
+    {
+        var root = CreateTempDir("mods");
+        try
+        {
+            var modsDir = Path.Combine(root, "src", "mods");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(modsDir);
+
+            var modA = Path.Combine(modsDir, "modA.archive");
+            var modB = Path.Combine(modsDir, "modB.archive");
+            await File.WriteAllTextAsync(modA, "archive-A");
+            await File.WriteAllTextAsync(modB, "archive-B");
+
+            var game = new GameProfile
+            {
+                Id = "game04",
+                Name = "Modded Game",
+                Targets = [new BackupTarget { Id = "t_mods", Category = TargetCategory.Mods, Path = modsDir }]
+            };
+            var settings = new AppSettings { BackupRootPath = backupRoot, PruneDeletedModFiles = true };
+            var engine = new BackupEngine();
+
+            var run1 = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(run1.Results[0].FilesCopied == 2, "First mod mirror should copy 2 files.");
+
+            // Second run with no changes should skip both
+            var run2 = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(run2.Results[0].FilesCopied == 0 && run2.Results[0].FilesSkipped == 2, "Second mod mirror should skip unchanged files.");
+
+            // Delete modB from source, third run should prune modB from mirror while keeping modA
+            File.Delete(modB);
+            var run3 = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(run3.Results[0].ModFilesPruned == 1, "Third mod mirror should prune 1 deleted mod file.");
+            Assert(File.Exists(modA), "Source modA must remain untouched.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task BackupRejectsOverlappingPathsAsync()
+    {
+        var root = CreateTempDir("overlap");
+        try
+        {
+            var savesDir = Path.Combine(root, "game", "saves");
+            var nestedBackup = Path.Combine(savesDir, "backup_inside_source");
+            Directory.CreateDirectory(savesDir);
+            Directory.CreateDirectory(nestedBackup);
+
+            var game = new GameProfile
+            {
+                Id = "game05",
+                Name = "Overlap Game",
+                Targets = [new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Path = savesDir }]
+            };
+            var settings = new AppSettings { BackupRootPath = nestedBackup };
+            var summary = await new BackupEngine().RunBackupAsync(settings, [game], nestedBackup);
+
+            Assert(summary.FailedCount == 1, "Backup with overlapping destination inside source must fail.");
+            Assert(summary.Results[0].ErrorMessage!.Contains("overlaps", StringComparison.OrdinalIgnoreCase),
+                "Error message should explain the path overlap.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task BackupCancellationLeavesPreviousSnapshotIntactAsync()
+    {
+        var root = CreateTempDir("cancel");
+        try
+        {
+            var savesDir = Path.Combine(root, "src", "saves");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(savesDir);
+            await File.WriteAllTextAsync(Path.Combine(savesDir, "s1.sav"), "good-save");
+
+            var game = new GameProfile
+            {
+                Id = "game06",
+                Name = "Cancel Game",
+                Targets = [new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Path = savesDir }]
+            };
+            var settings = new AppSettings { BackupRootPath = backupRoot };
+            var engine = new BackupEngine();
+
+            var first = await engine.RunBackupAsync(settings, [game], backupRoot);
+            Assert(first.SucceededCount == 1, "Initial backup must succeed.");
+
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var cancelled = await engine.RunBackupAsync(settings, [game], backupRoot, forceSnapshot: true, cancellationToken: cts.Token);
+            Assert(cancelled.Cancelled, "Cancelled run must report Cancelled = true.");
+
+            var backups = new RestoreEngine().DiscoverBackups(backupRoot);
+            Assert(backups.Count == 1 && backups[0].Snapshots.Count == 1, "Previous completed snapshot must remain intact.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task RestoreCreatesPreRestoreSafetyCopyAsync()
+    {
+        var root = CreateTempDir("restore_saves");
+        try
+        {
+            var savesDir = Path.Combine(root, "src", "saves");
+            var backupRoot = Path.Combine(root, "external");
+            var preRestoreRoot = Path.Combine(root, "prerestore");
+            Directory.CreateDirectory(savesDir);
+
+            var saveFile = Path.Combine(savesDir, "hero.sav");
+            await File.WriteAllTextAsync(saveFile, "clean-backup-state");
+
+            var game = new GameProfile
+            {
+                Id = "game07",
+                Name = "Restore Test",
+                Targets = [new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Path = savesDir }]
+            };
+            var settings = new AppSettings { BackupRootPath = backupRoot };
+            await new BackupEngine().RunBackupAsync(settings, [game], backupRoot);
+
+            // Corrupt/modify local save
+            await File.WriteAllTextAsync(saveFile, "corrupted-local-state");
+
+            var restoreEngine = new RestoreEngine();
+            var backups = restoreEngine.DiscoverBackups(backupRoot);
+            var restoreResult = await restoreEngine.RestoreAsync(new RestoreRequest
+            {
+                Game = backups[0],
+                Snapshot = backups[0].Snapshots[0],
+                RestoreSaves = true,
+                RestoreSettings = true,
+                RestoreMods = false,
+                PreRestoreRootOverride = preRestoreRoot
+            });
+
+            Assert(restoreResult.Succeeded, $"Restore should succeed: {restoreResult.ErrorMessage}");
+            Assert(await File.ReadAllTextAsync(saveFile) == "clean-backup-state", "Local save should be restored to backup state.");
+            Assert(!string.IsNullOrWhiteSpace(restoreResult.PreRestoreBackupPath) && Directory.Exists(restoreResult.PreRestoreBackupPath),
+                "Pre-restore safety copy directory must exist.");
+
+            var safetyCopy = Directory.GetFiles(restoreResult.PreRestoreBackupPath!, "hero.sav", SearchOption.AllDirectories).FirstOrDefault();
+            Assert(safetyCopy is not null && await File.ReadAllTextAsync(safetyCopy) == "corrupted-local-state",
+                "Pre-restore safety copy must preserve the overwritten local save.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task RestoreModsRestoresMirroredFilesAsync()
+    {
+        var root = CreateTempDir("restore_mods");
+        try
+        {
+            var modsDir = Path.Combine(root, "src", "mods");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(modsDir);
+
+            var modFile = Path.Combine(modsDir, "pak0.pak");
+            await File.WriteAllTextAsync(modFile, "mod-payload-v1");
+
+            var game = new GameProfile
+            {
+                Id = "game08",
+                Name = "Mod Restore Test",
+                Targets = [new BackupTarget { Id = "t_mods", Category = TargetCategory.Mods, Path = modsDir }]
+            };
+            await new BackupEngine().RunBackupAsync(new AppSettings { BackupRootPath = backupRoot }, [game], backupRoot);
+
+            File.Delete(modFile);
+            Assert(!File.Exists(modFile), "Mod file should be deleted before restore.");
+
+            var restoreEngine = new RestoreEngine();
+            var backups = restoreEngine.DiscoverBackups(backupRoot);
+            var res = await restoreEngine.RestoreAsync(new RestoreRequest
+            {
+                Game = backups[0],
+                RestoreSaves = false,
+                RestoreSettings = false,
+                RestoreMods = true
+            });
+
+            Assert(res.Succeeded && res.FilesRestored == 1, "Mod restore should restore 1 file.");
+            Assert(await File.ReadAllTextAsync(modFile) == "mod-payload-v1", "Restored mod file content must match backup.");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static Task PathSafetyBlocksTraversalAndSanitizesNamesAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "NaxPathSafetyRoot");
+        bool threw = false;
+        try
+        {
+            PathSafety.CombineSafeRelative(root, @"..\escape.txt");
+        }
+        catch (InvalidOperationException)
+        {
+            threw = true;
+        }
+        Assert(threw, "CombineSafeRelative must throw on parent traversal segment.");
+
+        Assert(PathSafety.SanitizeFolderName("CON") == "Game", "Reserved Windows name CON must be sanitized.");
+        Assert(PathSafety.SanitizeFolderName("Cyberpunk: 2077?") == "Cyberpunk_ 2077_", "Invalid filename characters must be sanitized.");
+        return Task.CompletedTask;
+    }
+
+    private static Task SteamParsersExtractMetadataAsync()
+    {
+        const string vdf = """
+            "libraryfolders"
+            {
+                "0"
+                {
+                    "path"		"C:\\Program Files (x86)\\Steam"
+                }
+                "1"
+                {
+                    "path"		"E:\\SteamLibrary"
+                }
+            }
+            """;
+
+        var libs = GameDiscoveryService.ParseSteamLibraryFolders(vdf);
+        Assert(libs.Count == 2 && libs[1] == @"E:\SteamLibrary", "Expected 2 Steam libraries including E:\\SteamLibrary.");
+
+        const string acf = """
+            "AppState"
+            {
+                "appid"		"1091500"
+                "name"		"Cyberpunk 2077"
+                "installdir"		"Cyberpunk 2077"
+            }
+            """;
+
+        var (appId, name, installDir) = GameDiscoveryService.ParseSteamAppManifest(acf);
+        Assert(appId == "1091500" && name == "Cyberpunk 2077" && installDir == "Cyberpunk 2077",
+            "Expected Steam ACF parser to extract appid, name, and installdir.");
+        return Task.CompletedTask;
+    }
+
+    private static Task SettingsAndHistoryPersistAtomicallyAsync()
+    {
+        var root = CreateTempDir("settings");
+        try
+        {
+            var store = new SettingsStore(root);
+            var settings = new AppSettings
+            {
+                BackupRootPath = @"G:\Nax-GameBackups",
+                MaxSnapshotsPerGame = 12,
+                AutoBackupOnDriveConnect = true
+            };
+            store.SaveSettings(settings);
+            var loaded = store.LoadSettings();
+            Assert(loaded.BackupRootPath == @"G:\Nax-GameBackups" && loaded.MaxSnapshotsPerGame == 12 && loaded.AutoBackupOnDriveConnect,
+                "Loaded settings must match saved settings.");
+
+            store.AppendHistory(new BackupHistoryEntry
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Trigger = "Manual",
+                Summary = "Test entry"
+            });
+            var history = store.LoadHistory();
+            Assert(history.Count == 1 && history[0].Summary == "Test entry", "History entry must persist.");
+            Assert(Directory.GetFiles(root, "*.tmp").Length == 0, "No temporary files should remain after atomic save.");
+        }
+        finally { CleanupDir(root); }
+        return Task.CompletedTask;
+    }
+}

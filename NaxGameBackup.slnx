@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NaxGameBackup.Core/NaxGameBackup.Core.csproj" />
+    <Project Path="src/NaxGameBackup/NaxGameBackup.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NaxGameBackup.Core.Tests/NaxGameBackup.Core.Tests.csproj" />
+  </Folder>
+</Solution>
