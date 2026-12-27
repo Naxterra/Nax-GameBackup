@@ -544,9 +544,9 @@ internal static class Program
             var stats = TargetStatsCalculator.Compute(profile);
             Assert(stats.Saves.FolderCount == 1 && stats.Saves.FileCount == 2 && stats.Saves.TotalBytes == 15,
                 $"Expected 2 save files (15 bytes), got {stats.Saves.FileCount} ({stats.Saves.TotalBytes}).");
-            Assert(stats.Mods.FolderCount == 1 && stats.Mods.FileCount == 3 && stats.Mods.TotalBytes == 12,
-                $"Expected 3 mod files (12 bytes), got {stats.Mods.FileCount} ({stats.Mods.TotalBytes}).");
-            Assert(stats.FormatSummary().Contains("Saves: 2 files") && stats.FormatSummary().Contains("Mods: 3 files"),
+            Assert(stats.Mods.FolderCount == 1 && stats.Mods.FileCount == 3 && stats.Mods.TotalBytes == 12 && stats.Mods.ModCount == 2,
+                $"Expected 3 mod files (12 bytes) and 2 mods (m1.archive + sub folder), got {stats.Mods.FileCount} files, {stats.Mods.ModCount} mods.");
+            Assert(stats.FormatSummary().Contains("Saves: 15 B (2 files)") && stats.FormatSummary().Contains("Mods: 2 mods (12 B)"),
                 $"Unexpected summary text: {stats.FormatSummary()}");
         }
         finally { CleanupDir(root); }

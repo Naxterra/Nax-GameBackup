@@ -49,10 +49,13 @@ public sealed class GameRowItem : INotifyPropertyChanged
         }
     }
 
+    public string TargetsTooltip => _stats?.FormatTooltip() ?? "Counting files...";
+
     public void SetStats(GameTargetsStats stats)
     {
         _stats = stats;
         OnPropertyChanged(nameof(TargetsSummary));
+        OnPropertyChanged(nameof(TargetsTooltip));
     }
 
     public string PrimaryPathPreview => Profile.Targets.FirstOrDefault(t => t.Enabled)?.Path ?? Profile.InstallPath ?? string.Empty;

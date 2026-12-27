@@ -119,7 +119,8 @@
                                                     <TextBlock Text="{x:Bind LauncherText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                                 </Border>
                                             </StackPanel>
-                                            <TextBlock Text="{x:Bind TargetsSummary, Mode=OneWay}" Style="{StaticResource MutedTextStyle}" />
+                                            <TextBlock Text="{x:Bind TargetsSummary, Mode=OneWay}" Style="{StaticResource MutedTextStyle}"
+                                                       ToolTipService.ToolTip="{x:Bind TargetsTooltip, Mode=OneWay}" />
                                             <TextBlock Text="{x:Bind PrimaryPathPreview, Mode=OneWay}" Style="{StaticResource MutedTextStyle}"
                                                        TextTrimming="CharacterEllipsis" MaxLines="1" />
                                             <TextBlock Text="{x:Bind LastBackupText, Mode=OneWay}" Style="{StaticResource MutedTextStyle}" />
