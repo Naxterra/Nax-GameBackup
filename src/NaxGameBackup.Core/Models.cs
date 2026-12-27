@@ -54,6 +54,9 @@ public sealed class AppSettings
     public string? TargetDriveLabel { get; set; }
     public int MaxSnapshotsPerGame { get; set; } = 10;
     public bool PruneDeletedModFiles { get; set; } = true;
+    public bool BackupSaves { get; set; } = true;
+    public bool BackupSettings { get; set; } = true;
+    public bool BackupMods { get; set; } = true;
     public bool AutoBackupOnDriveConnect { get; set; }
     public int AutoBackupCooldownHours { get; set; } = 6;
     public bool ScheduledBackupEnabled { get; set; }

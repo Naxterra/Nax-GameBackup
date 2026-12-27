@@ -60,7 +60,11 @@ internal static class Program
 
             new("TargetStatsTests", "target_stats_counts_actual_files_and_bytes_per_category",
                 "TargetStatsCalculator counts actual files and byte sizes per category rather than folder counts.",
-                TargetStatsCountsActualFilesAndBytesAsync)
+                TargetStatsCountsActualFilesAndBytesAsync),
+
+            new("BackupEngineTests", "backup_respects_category_toggles_for_saves_settings_and_mods",
+                "BackupEngine includes only categories enabled by BackupSaves, BackupSettings, and BackupMods.",
+                BackupRespectsCategoryTogglesAsync)
         };
 
         int passed = 0;
@@ -548,6 +552,55 @@ internal static class Program
                 $"Expected 3 mod files (12 bytes) and 2 mods (m1.archive + sub folder), got {stats.Mods.FileCount} files, {stats.Mods.ModCount} mods.");
             Assert(stats.FormatSummary().Contains("Saves: 15 B (2 files)") && stats.FormatSummary().Contains("Mods: 2 mods (12 B)"),
                 $"Unexpected summary text: {stats.FormatSummary()}");
+        }
+        finally { CleanupDir(root); }
+    }
+
+    private static async Task BackupRespectsCategoryTogglesAsync()
+    {
+        var root = CreateTempDir("scope");
+        try
+        {
+            var savesDir = Path.Combine(root, "src", "saves");
+            var settingsDir = Path.Combine(root, "src", "settings");
+            var modsDir = Path.Combine(root, "src", "mods");
+            var backupRoot = Path.Combine(root, "external");
+            Directory.CreateDirectory(savesDir);
+            Directory.CreateDirectory(settingsDir);
+            Directory.CreateDirectory(modsDir);
+
+            await File.WriteAllTextAsync(Path.Combine(savesDir, "s1.sav"), "save");
+            await File.WriteAllTextAsync(Path.Combine(settingsDir, "user.ini"), "fov=100");
+            await File.WriteAllTextAsync(Path.Combine(modsDir, "m1.pak"), "mod");
+
+            var game = new GameProfile
+            {
+                Id = "scope01",
+                Name = "Scope Game",
+                Targets =
+                [
+                    new BackupTarget { Id = "t_saves", Category = TargetCategory.Saves, Path = savesDir },
+                    new BackupTarget { Id = "t_cfg", Category = TargetCategory.Settings, Path = settingsDir },
+                    new BackupTarget { Id = "t_mods", Category = TargetCategory.Mods, Path = modsDir }
+                ]
+            };
+
+            var settings = new AppSettings
+            {
+                BackupRootPath = backupRoot,
+                BackupSaves = false,
+                BackupSettings = true,
+                BackupMods = false
+            };
+
+            var summary = await new BackupEngine().RunBackupAsync(settings, [game], backupRoot);
+            Assert(summary.SucceededCount == 1 && summary.TotalFilesCopied == 1,
+                $"Expected only the 1 settings file to be copied, got {summary.TotalFilesCopied}.");
+
+            var backups = new RestoreEngine().DiscoverBackups(backupRoot);
+            Assert(backups.Count == 1 && !backups[0].HasModMirror, "Mods should not be mirrored when BackupMods is false.");
+            Assert(backups[0].Snapshots.Count == 1 && backups[0].Snapshots[0].Targets.All(t => t.Category == TargetCategory.Settings),
+                "Snapshot should contain only Settings when BackupSaves is false.");
         }
         finally { CleanupDir(root); }
     }

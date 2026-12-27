@@ -61,6 +61,9 @@ public sealed class BackupEngine
                     backupRoot,
                     Math.Max(1, settings.MaxSnapshotsPerGame),
                     settings.PruneDeletedModFiles,
+                    settings.BackupSaves,
+                    settings.BackupSettings,
+                    settings.BackupMods,
                     forceSnapshot,
                     (action, file, bytesDelta, filesDelta) =>
                     {
@@ -111,6 +114,9 @@ public sealed class BackupEngine
         string backupRoot,
         int maxSnapshots,
         bool pruneDeletedModFiles,
+        bool includeSaves,
+        bool includeSettings,
+        bool includeMods,
         bool forceSnapshot,
         Action<string, string, long, int> report,
         CancellationToken cancellationToken)
@@ -126,7 +132,12 @@ public sealed class BackupEngine
             var safeFolderName = $"{PathSafety.SanitizeFolderName(game.Name)}_{PathSafety.SanitizeFolderName(game.Id, "id")}";
             var gameBackupRoot = PathSafety.EnsurePathWithinRoot(Path.Combine(backupRoot, safeFolderName), backupRoot);
 
-            var activeTargets = game.Targets.Where(t => t.Enabled && !string.IsNullOrWhiteSpace(t.Path)).ToList();
+            var activeTargets = game.Targets
+                .Where(t => t.Enabled && !string.IsNullOrWhiteSpace(t.Path) &&
+                            ((t.Category == TargetCategory.Saves && includeSaves) ||
+                             (t.Category == TargetCategory.Settings && includeSettings) ||
+                             (t.Category == TargetCategory.Mods && includeMods)))
+                .ToList();
             if (activeTargets.Count == 0)
             {
                 result.Succeeded = true;

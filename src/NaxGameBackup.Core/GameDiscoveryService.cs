@@ -115,7 +115,8 @@ public sealed class GameDiscoveryService
         ]),
         new("crimson desert", "Crimson Desert",
         [
-            (TargetCategory.Saves, "Pearl Abyss Saves & Config", @"%LOCALAPPDATA%\Pearl Abyss\CD\save", null),
+            (TargetCategory.Saves, "Pearl Abyss Saves", @"%LOCALAPPDATA%\Pearl Abyss\CD\save", null),
+            (TargetCategory.Settings, "Engine & Input Settings", @"%LOCALAPPDATA%\Pearl Abyss\CD\save", "*.xml;*.save"),
             (TargetCategory.Saves, "Documents Saves", @"%DOCUMENTS%\Crimson Desert", null)
         ]),
         new("dawnwalker", "The Blood of Dawnwalker",
@@ -785,9 +786,19 @@ public sealed class GameDiscoveryService
                     AddTargetIfUnique(game, new BackupTarget
                     {
                         Category = TargetCategory.Mods,
-                        Label = $"ASI / ReShade Mods & INIs ({binSub})",
+                        Label = $"ASI / RenoDX Plugins ({binSub})",
                         Path = PathSafety.NormalizePath(binDir),
-                        FilePattern = "*.asi;*.addon64;*.ini;winmm.dll;dxgi.dll;dinput8.dll;version.dll",
+                        FilePattern = "*.asi;*.addon64;winmm.dll;dxgi.dll;dinput8.dll;version.dll",
+                        Enabled = true,
+                        IsAutoDetected = true
+                    });
+
+                    AddTargetIfUnique(game, new BackupTarget
+                    {
+                        Category = TargetCategory.Settings,
+                        Label = $"Mod & ReShade User Settings ({binSub})",
+                        Path = PathSafety.NormalizePath(binDir),
+                        FilePattern = "*.ini",
                         Enabled = true,
                         IsAutoDetected = true
                     });

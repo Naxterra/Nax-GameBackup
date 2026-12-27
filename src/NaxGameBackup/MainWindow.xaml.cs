@@ -141,6 +141,9 @@ public sealed partial class MainWindow : Window
 
     private void ApplySettingsToUi()
     {
+        IncludeSavesCheckBox.IsChecked = _settings.BackupSaves;
+        IncludeSettingsCheckBox.IsChecked = _settings.BackupSettings;
+        IncludeModsCheckBox.IsChecked = _settings.BackupMods;
         RetentionNumberBox.Value = Math.Clamp(_settings.MaxSnapshotsPerGame, 1, 100);
         PruneModsToggle.IsOn = _settings.PruneDeletedModFiles;
         AutoConnectToggle.IsOn = _settings.AutoBackupOnDriveConnect;
@@ -516,6 +519,21 @@ public sealed partial class MainWindow : Window
     {
         if (!_isInitializing)
             _settingsStore.SaveSettings(_settings);
+    }
+
+    private void BackupScope_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+            return;
+
+        lock (_settingsSync)
+        {
+            _settings.BackupSaves = IncludeSavesCheckBox.IsChecked == true;
+            _settings.BackupSettings = IncludeSettingsCheckBox.IsChecked == true;
+            _settings.BackupMods = IncludeModsCheckBox.IsChecked == true;
+        }
+
+        _settingsStore.SaveSettings(_settings);
     }
 
     private async void BackupCheckedButton_Click(object sender, RoutedEventArgs e)
