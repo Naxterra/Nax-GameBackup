@@ -185,6 +185,14 @@ public sealed class GameDiscoveryService
         [
             (TargetCategory.Saves, "Saves", @"%APPDATA%\HelloGames\NMS", null)
         ]),
+        new("rogue trader", "Warhammer 40,000: Rogue Trader",
+        [
+            (TargetCategory.Saves, "Saved Games", @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader\Saved Games", null),
+            (TargetCategory.Saves, "Custom Portraits", @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader\Portraits", null),
+            (TargetCategory.Settings, "Game & User Settings", @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader", "*.json;*.cfg;*.ini"),
+            (TargetCategory.Mods, "UnityModManager Mods", @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader\UnityModManager", null),
+            (TargetCategory.Mods, "Owlcat Modifications", @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader\Modifications", null)
+        ]),
         new("diablo iv", "Diablo IV",
         [
             (TargetCategory.Settings, "Local Preferences", @"%DOCUMENTS%\Diablo IV", "*.txt;*.ini")
@@ -963,6 +971,57 @@ public sealed class GameDiscoveryService
         var normalizedDir = PathSafety.NormalizePath(dirPath);
         if (game.Targets.Any(t => string.IsNullOrWhiteSpace(t.FilePattern) && PathSafety.IsOverlapping(t.Path, normalizedDir)))
             return true;
+
+        // If this is an Owlcat / UnityModManager game folder, split Saves, Mods, and Settings cleanly
+        var ummDir = Path.Combine(normalizedDir, "UnityModManager");
+        var modsSubDir = Path.Combine(normalizedDir, "Modifications");
+        var savedGamesSubDir = Path.Combine(normalizedDir, "Saved Games");
+        if (Directory.Exists(ummDir) || Directory.Exists(modsSubDir))
+        {
+            if (Directory.Exists(savedGamesSubDir))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Saves,
+                    Label = $"{labelPrefix} Saved Games",
+                    Path = PathSafety.NormalizePath(savedGamesSubDir),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+            if (Directory.Exists(ummDir))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Mods,
+                    Label = "UnityModManager Mods",
+                    Path = PathSafety.NormalizePath(ummDir),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+            if (Directory.Exists(modsSubDir))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Mods,
+                    Label = "Modifications",
+                    Path = PathSafety.NormalizePath(modsSubDir),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+            AddTargetIfUnique(game, new BackupTarget
+            {
+                Category = TargetCategory.Settings,
+                Label = $"{labelPrefix} Settings",
+                Path = normalizedDir,
+                FilePattern = "*.json;*.cfg;*.ini",
+                Enabled = true,
+                IsAutoDetected = true
+            });
+            return true;
+        }
 
         // If this is an Unreal Engine folder (<Dir>\Saved\SaveGames or Config), target the specific subfolders cleanly
         var unrealSaves = Path.Combine(normalizedDir, "Saved", "SaveGames");

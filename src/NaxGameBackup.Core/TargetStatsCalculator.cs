@@ -192,7 +192,79 @@ public static class TargetStatsCalculator
             return CountTopLevelModEntries(pluginsSubDir);
         }
 
+        // Special layout: World of Warcraft Interface\AddOns (collapse multi-module addon packs like DBM-*, HandyNotes_*, RaiderIO_DB_*, Details_*, BtWQuests*)
+        if (folderName.Equals("AddOns", StringComparison.OrdinalIgnoreCase) &&
+            folderPath.Contains("Interface", StringComparison.OrdinalIgnoreCase))
+        {
+            return CountGroupedAddOnFolders(folderPath);
+        }
+
         return CountTopLevelModEntries(folderPath);
+    }
+
+    internal static int CountGroupedAddOnFolders(string addOnsDirectory)
+    {
+        try
+        {
+            var names = Directory.GetDirectories(addOnsDirectory)
+                .Select(Path.GetFileName)
+                .Where(n => !string.IsNullOrWhiteSpace(n) &&
+                            !n!.StartsWith('.') &&
+                            !n.StartsWith("Blizzard_", StringComparison.OrdinalIgnoreCase))
+                .Select(n => n!)
+                .OrderBy(n => n.Length)
+                .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return CountGroupedAddOnNames(names);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public static int CountGroupedAddOnNames(IReadOnlyList<string> folderNames)
+    {
+        var sorted = folderNames
+            .Where(n => !string.IsNullOrWhiteSpace(n) &&
+                        !n.StartsWith('.') &&
+                        !n.StartsWith("Blizzard_", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(n => n.Length)
+            .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var roots = new List<string>();
+
+        // Register explicit "*-Core" bases first so shorter sibling modules (e.g. "DBM-GUI") collapse into "DBM".
+        foreach (var coreName in sorted.Where(n => n.EndsWith("-Core", StringComparison.OrdinalIgnoreCase)))
+        {
+            var baseName = coreName[..^5];
+            if (!string.IsNullOrWhiteSpace(baseName) &&
+                !roots.Any(r => string.Equals(r, baseName, StringComparison.OrdinalIgnoreCase)))
+            {
+                roots.Add(baseName);
+            }
+        }
+
+        foreach (var name in sorted)
+        {
+            if (name.EndsWith("-Core", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            bool belongsToExistingRoot = roots.Any(root =>
+                string.Equals(name, root, StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith(root + "_", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith(root + "-", StringComparison.OrdinalIgnoreCase) ||
+                (root.Length >= 5 && name.StartsWith(root, StringComparison.OrdinalIgnoreCase) && name.Length > root.Length && char.IsUpper(name[root.Length])));
+
+            if (belongsToExistingRoot)
+                continue;
+
+            roots.Add(name);
+        }
+
+        return roots.Count;
     }
 
     private static int CountTopLevelModEntries(string directory)

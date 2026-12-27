@@ -64,7 +64,11 @@ internal static class Program
 
             new("BackupEngineTests", "backup_respects_category_toggles_for_saves_settings_and_mods",
                 "BackupEngine includes only categories enabled by BackupSaves, BackupSettings, and BackupMods.",
-                BackupRespectsCategoryTogglesAsync)
+                BackupRespectsCategoryTogglesAsync),
+
+            new("TargetStatsTests", "wow_addon_counter_groups_submodules_into_single_addons",
+                "WoW AddOn counter collapses DBM, HandyNotes, RaiderIO, Details, and BtWQuests submodules into logical addon counts.",
+                WowAddOnCounterGroupsSubmodulesAsync)
         };
 
         int passed = 0;
@@ -603,5 +607,23 @@ internal static class Program
                 "Snapshot should contain only Settings when BackupSaves is false.");
         }
         finally { CleanupDir(root); }
+    }
+
+    private static Task WowAddOnCounterGroupsSubmodulesAsync()
+    {
+        string[] folders =
+        [
+            "Blizzard_CombatLog",
+            "DBM-Core", "DBM-Azeroth", "DBM-Raids-Midnight", "DBM-GUI",
+            "Details", "Details_TinyThreat", "Details_Compare2",
+            "HandyNotes", "HandyNotes_Dragonflight", "HandyNotes_TheWarWithin",
+            "BtWQuests", "BtWQuestsDragonflight", "BtWQuestsLegion",
+            "RaiderIO", "RaiderIO_DB_EU_M", "RaiderIO_DB_US_R",
+            "Auctionator", "TomTom"
+        ];
+
+        var count = TargetStatsCalculator.CountGroupedAddOnNames(folders);
+        Assert(count == 7, $"Expected 7 logical addons (DBM, Details, HandyNotes, BtWQuests, RaiderIO, Auctionator, TomTom), got {count}.");
+        return Task.CompletedTask;
     }
 }
