@@ -167,7 +167,44 @@ public sealed class HistoryDisplayItem
         Entry = entry;
     }
 
-    public string Header => $"{Entry.TimestampUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}  [{Entry.Trigger}]";
-    public string Summary => Entry.Summary;
+    public string Header
+    {
+        get
+        {
+            var trigger = Entry.Trigger switch
+            {
+                "Manual" or "Manuell" => Strings.T("Manual", "Manuell"),
+                "Manual (Forced)" or "Manuell (Erzwungen)" => Strings.T("Manual (Forced)", "Manuell (Erzwungen)"),
+                "Manual (Single)" or "Manuell (Einzeln)" => Strings.T("Manual (Single)", "Manuell (Einzeln)"),
+                "Auto-Connect" or "Auto-Verbindung" => Strings.T("Auto-Connect", "Auto-Verbindung"),
+                "Scheduled" or "Geplant" => Strings.T("Scheduled", "Geplant"),
+                _ => Entry.Trigger
+            };
+            return $"{Entry.TimestampUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}  [{trigger}]";
+        }
+    }
+
+    public string Summary
+    {
+        get
+        {
+            if (Entry.Cancelled)
+            {
+                return Strings.T(
+                    $"Cancelled after {Entry.GamesSucceeded} game(s), {Entry.FilesCopied:N0} files copied.",
+                    $"Abgebrochen nach {Entry.GamesSucceeded} Spiel(en), {Entry.FilesCopied:N0} Dateien kopiert.");
+            }
+
+            if (Entry.GamesSucceeded > 0 || Entry.GamesFailed > 0 || Entry.FilesCopied > 0)
+            {
+                return Strings.T(
+                    $"{Entry.GamesSucceeded} succeeded, {Entry.GamesFailed} failed, {Entry.FilesCopied:N0} files ({ExternalDriveInfo.FormatBytes(Entry.BytesCopied)}).",
+                    $"{Entry.GamesSucceeded} erfolgreich, {Entry.GamesFailed} fehlgeschlagen, {Entry.FilesCopied:N0} Dateien ({ExternalDriveInfo.FormatBytes(Entry.BytesCopied)}).");
+            }
+
+            return Entry.Summary;
+        }
+    }
+
     public string Destination => Entry.BackupRootPath;
 }

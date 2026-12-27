@@ -253,6 +253,7 @@ public sealed partial class MainWindow : Window
             row.RefreshDisplay();
 
         LoadDrives();
+        LoadHistory();
         UpdateScheduleStatusText();
         if (!_isBusy)
             StatusTextBlock.Text = Strings.T("Ready.", "Bereit.");
