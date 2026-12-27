@@ -501,12 +501,15 @@ internal static class Program
         using var first = SettingsStore.TryAcquireBackupRunLock(TimeSpan.Zero);
         Assert(first is not null, "First backup run lock acquisition must succeed.");
 
-        // A Mutex is re-entrant on the same thread, so test contention from a separate thread.
-        var secondAcquired = Task.Run(() =>
+        // A Mutex is re-entrant on the same OS thread, so test contention from a dedicated OS thread.
+        bool secondAcquired = true;
+        var thread = new Thread(() =>
         {
             using var second = SettingsStore.TryAcquireBackupRunLock(TimeSpan.Zero);
-            return second is not null;
-        }).GetAwaiter().GetResult();
+            secondAcquired = second is not null;
+        });
+        thread.Start();
+        thread.Join();
 
         Assert(!secondAcquired, "Second thread must not acquire the backup run lock while held.");
         return Task.CompletedTask;

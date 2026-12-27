@@ -25,9 +25,11 @@ public sealed class GameDiscoveryService
         (@"r6\tweaks", "TweakXL Mods"),
         (@"red4ext", "RED4ext Plugins"),
         (@"bin\x64\plugins", "x64 Plugins (CET/ASI)"),
+        (@"bin\x64\mods", "x64 Mods"),
+        (@"bin64\mods", "bin64 Mods"),
+        (@"bin64\plugins", "bin64 Plugins"),
         (@"BepInEx", "BepInEx Mods"),
         (@"Content\Paks\~mods", "Unreal Pak Mods"),
-        (@"Phoenix\Content\Paks\~mods", "Unreal Pak Mods"),
         (@"Mods", "Mods Folder"),
         (@"mods", "Mods Folder"),
         (@"Interface\AddOns", "WoW AddOns"),
@@ -104,9 +106,47 @@ public sealed class GameDiscoveryService
         ]),
         new("crimson desert", "Crimson Desert",
         [
-            (TargetCategory.Saves, "Saved Games", @"%LOCALAPPDATA%\CrimsonDesert\Saved\SaveGames", null),
-            (TargetCategory.Settings, "User Settings", @"%LOCALAPPDATA%\CrimsonDesert\Saved\Config", null),
+            (TargetCategory.Saves, "Pearl Abyss Saves & Config", @"%LOCALAPPDATA%\Pearl Abyss\CD", null),
             (TargetCategory.Saves, "Documents Saves", @"%DOCUMENTS%\Crimson Desert", null)
+        ]),
+        new("dawnwalker", "The Blood of Dawnwalker",
+        [
+            (TargetCategory.Saves, "Save Games", @"%LOCALAPPDATA%\Dawnwalker\Saved\SaveGames", null),
+            (TargetCategory.Settings, "Engine & Game Config", @"%LOCALAPPDATA%\Dawnwalker\Saved\Config", null)
+        ]),
+        new("expedition 33", "Clair Obscur: Expedition 33",
+        [
+            (TargetCategory.Saves, "Save Games", @"%LOCALAPPDATA%\Sandfall\Saved\SaveGames", null),
+            (TargetCategory.Settings, "Engine & Game Config", @"%LOCALAPPDATA%\Sandfall\Saved\Config", null)
+        ]),
+        new("robocop: rogue city", "RoboCop: Rogue City",
+        [
+            (TargetCategory.Saves, "Save Games", @"%LOCALAPPDATA%\RoboCop\Saved\SaveGames", null),
+            (TargetCategory.Settings, "Engine & Game Config", @"%LOCALAPPDATA%\RoboCop\Saved\Config", null)
+        ]),
+        new("ghostrunner 2", "Ghostrunner 2",
+        [
+            (TargetCategory.Saves, "Save Games", @"%LOCALAPPDATA%\Ghostrunner2\Saved\SaveGames", null),
+            (TargetCategory.Settings, "Engine & Game Config", @"%LOCALAPPDATA%\Ghostrunner2\Saved\Config", null)
+        ]),
+        new("dune: spice wars", "Dune: Spice Wars",
+        [
+            (TargetCategory.Saves, "Save Games", @"%LOCALAPPDATA%\DuneSandbox\Saved\SaveGames", null),
+            (TargetCategory.Settings, "Engine & Game Config", @"%LOCALAPPDATA%\DuneSandbox\Saved\Config", null)
+        ]),
+        new("x4: foundations", "X4: Foundations",
+        [
+            (TargetCategory.Saves, "Saves & Config", @"%DOCUMENTS%\Egosoft\X4", null)
+        ]),
+        new("elder scrolls online", "The Elder Scrolls Online",
+        [
+            (TargetCategory.Mods, "AddOns", @"%DOCUMENTS%\Elder Scrolls Online\live\AddOns", null),
+            (TargetCategory.Settings, "SavedVariables & Settings", @"%DOCUMENTS%\Elder Scrolls Online\live\SavedVariables", null),
+            (TargetCategory.Settings, "User Settings", @"%DOCUMENTS%\Elder Scrolls Online\live", "*.txt")
+        ]),
+        new("kingdom come: deliverance ii", "Kingdom Come: Deliverance II",
+        [
+            (TargetCategory.Saves, "Saves", @"%USERPROFILE%\Saved Games\kingdomcome2", null)
         ]),
         new("kingdom come", "Kingdom Come: Deliverance",
         [
@@ -360,7 +400,8 @@ public sealed class GameDiscoveryService
 
                     if (name.Contains("Steamworks Common Redistributables", StringComparison.OrdinalIgnoreCase) ||
                         name.StartsWith("Proton ", StringComparison.OrdinalIgnoreCase) ||
-                        name.StartsWith("Steam Linux Runtime", StringComparison.OrdinalIgnoreCase))
+                        name.StartsWith("Steam Linux Runtime", StringComparison.OrdinalIgnoreCase) ||
+                        name.EndsWith(" Soundtrack", StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     var fullInstall = Path.Combine(steamApps, "common", installDir);
@@ -680,6 +721,27 @@ public sealed class GameDiscoveryService
                 });
             }
         }
+
+        // Detect Unreal Engine project-named ~mods folders (<InstallPath>\<ProjectName>\Content\Paks\~mods)
+        try
+        {
+            foreach (var subDir in Directory.GetDirectories(game.InstallPath))
+            {
+                var unrealMods = Path.Combine(subDir, "Content", "Paks", "~mods");
+                if (Directory.Exists(unrealMods))
+                {
+                    AddTargetIfUnique(game, new BackupTarget
+                    {
+                        Category = TargetCategory.Mods,
+                        Label = "Unreal Pak Mods",
+                        Path = PathSafety.NormalizePath(unrealMods),
+                        Enabled = true,
+                        IsAutoDetected = true
+                    });
+                }
+            }
+        }
+        catch { }
     }
 
     private static List<(string RootPath, string LabelPrefix)> GetSaveSearchRoots()
@@ -709,6 +771,9 @@ public sealed class GameDiscoveryService
         if (normalizedGameName.Length < 4)
             return;
 
+        // Also build a Roman-numeral-normalized key (e.g. "kingdomcomedeliveranceii" -> "kingdomcomedeliverance2")
+        var altGameKey = NormalizeRomanNumerals(game.Name);
+
         foreach (var (rootPath, prefix) in searchRoots)
         {
             string[] dirs;
@@ -721,28 +786,97 @@ public sealed class GameDiscoveryService
                 if (IsIgnoredFolder(folderName))
                     continue;
 
-                var normalizedFolder = NormalizeMatchKey(folderName);
-                if (normalizedFolder.Length < 4)
+                if (TryMatchFolderToGame(dir, folderName, prefix, game, normalizedGameName, altGameKey))
                     continue;
 
-                if (string.Equals(normalizedFolder, normalizedGameName, StringComparison.OrdinalIgnoreCase))
+                // Scan 2nd level for <Studio>\<Game> folders (Unity LocalLow, Owlcat, Obsidian, Egosoft, RenPy, etc.)
+                string[] subDirs;
+                try { subDirs = Directory.GetDirectories(dir); }
+                catch { continue; }
+
+                foreach (var subDir in subDirs)
                 {
-                    var normalizedDir = PathSafety.NormalizePath(dir);
-                    // Skip if a more specific target inside this folder (or overlapping it) was already added
-                    if (game.Targets.Any(t => PathSafety.IsOverlapping(t.Path, normalizedDir)))
+                    var subName = Path.GetFileName(subDir);
+                    if (string.IsNullOrWhiteSpace(subName) || IsIgnoredFolder(subName))
                         continue;
 
-                    AddTargetIfUnique(game, new BackupTarget
-                    {
-                        Category = TargetCategory.Saves,
-                        Label = $"{prefix} Data",
-                        Path = normalizedDir,
-                        Enabled = true,
-                        IsAutoDetected = true
-                    });
+                    TryMatchFolderToGame(subDir, subName, $"{prefix} ({folderName})", game, normalizedGameName, altGameKey);
                 }
             }
         }
+    }
+
+    private static bool TryMatchFolderToGame(
+        string dirPath,
+        string folderName,
+        string labelPrefix,
+        GameProfile game,
+        string normalizedGameName,
+        string altGameKey)
+    {
+        var normalizedFolder = NormalizeMatchKey(folderName);
+        if (normalizedFolder.Length < 4)
+            return false;
+
+        var isMatch = string.Equals(normalizedFolder, normalizedGameName, StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(normalizedFolder, altGameKey, StringComparison.OrdinalIgnoreCase) ||
+                      (normalizedFolder.Length >= 8 && normalizedGameName.StartsWith(normalizedFolder, StringComparison.OrdinalIgnoreCase)) ||
+                      (normalizedGameName.Length >= 8 && normalizedFolder.StartsWith(normalizedGameName, StringComparison.OrdinalIgnoreCase));
+
+        if (!isMatch)
+            return false;
+
+        var normalizedDir = PathSafety.NormalizePath(dirPath);
+        if (game.Targets.Any(t => string.IsNullOrWhiteSpace(t.FilePattern) && PathSafety.IsOverlapping(t.Path, normalizedDir)))
+            return true;
+
+        // If this is an Unreal Engine folder (<Dir>\Saved\SaveGames or Config), target the specific subfolders cleanly
+        var unrealSaves = Path.Combine(normalizedDir, "Saved", "SaveGames");
+        var unrealConfig = Path.Combine(normalizedDir, "Saved", "Config");
+        if (Directory.Exists(unrealSaves) || Directory.Exists(unrealConfig))
+        {
+            if (Directory.Exists(unrealSaves))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Saves,
+                    Label = $"{labelPrefix} SaveGames",
+                    Path = PathSafety.NormalizePath(unrealSaves),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+            if (Directory.Exists(unrealConfig))
+            {
+                AddTargetIfUnique(game, new BackupTarget
+                {
+                    Category = TargetCategory.Settings,
+                    Label = $"{labelPrefix} Config",
+                    Path = PathSafety.NormalizePath(unrealConfig),
+                    Enabled = true,
+                    IsAutoDetected = true
+                });
+            }
+            return true;
+        }
+
+        AddTargetIfUnique(game, new BackupTarget
+        {
+            Category = TargetCategory.Saves,
+            Label = $"{labelPrefix} Data",
+            Path = normalizedDir,
+            Enabled = true,
+            IsAutoDetected = true
+        });
+        return true;
+    }
+
+    private static string NormalizeRomanNumerals(string name)
+    {
+        var replaced = Regex.Replace(name, @"\bIII\b", "3", RegexOptions.IgnoreCase);
+        replaced = Regex.Replace(replaced, @"\bII\b", "2", RegexOptions.IgnoreCase);
+        replaced = Regex.Replace(replaced, @"\bIV\b", "4", RegexOptions.IgnoreCase);
+        return NormalizeMatchKey(replaced);
     }
 
     private static void DiscoverStandaloneFolders(Dictionary<string, GameProfile> discovered)
@@ -830,9 +964,11 @@ public sealed class GameDiscoveryService
             foreach (var target in disc.Targets)
                 AddTargetIfUnique(match, target);
 
-            // Drop redundant auto-detected parent folders that overlap more specific auto-detected child targets
+            // Drop redundant recursive auto-detected parent folders that overlap more specific auto-detected child targets
+            // Never prune a target with a FilePattern because patterned targets are non-recursive and only match files in that folder
             match.Targets.RemoveAll(parent =>
                 parent.IsAutoDetected &&
+                string.IsNullOrWhiteSpace(parent.FilePattern) &&
                 match.Targets.Any(child =>
                     !ReferenceEquals(parent, child) &&
                     child.IsAutoDetected &&
